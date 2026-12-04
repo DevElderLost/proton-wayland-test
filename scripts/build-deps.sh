@@ -1,0 +1,121 @@
+#!/usr/bin/env bash
+# Cross-compile pustaka native untuk Android bionic aarch64 ke $DEPS:
+#   libffi, wayland (client/cursor), libxkbcommon  -> untuk winewayland.drv
+#   freetype                                       -> font Wine
+#   xorgproto, xcb, libX11 & ekstensi              -> untuk winex11.drv (ENABLE_X11=1)
+source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
+
+SDK="$ANDROID_SDK"
+CC_T="$NDK_BIN/${TRIPLE}${SDK}-clang"
+[ -x "$CC_T" ] || die "NDK belum terpasang (jalankan scripts/setup-host.sh)"
+mkdir -p "$DEPS"/{lib/pkgconfig,share/pkgconfig,include} "$WORK"/{dl,deps-src,deps-build} "$DEPS/.stamps"
+STAMP="$DEPS/.stamps"
+
+export PKG_CONFIG_LIBDIR="$DEPS/lib/pkgconfig:$DEPS/share/pkgconfig${EXTRA_SYSROOT:+:$EXTRA_SYSROOT/lib/pkgconfig}"
+unset PKG_CONFIG_PATH
+export CC="$CC_T" CXX="$NDK_BIN/${TRIPLE}${SDK}-clang++"
+export AR="$NDK_BIN/llvm-ar" RANLIB="$NDK_BIN/llvm-ranlib" STRIP="$NDK_BIN/llvm-strip" NM="$NDK_BIN/llvm-nm"
+export CFLAGS="-O2 -g0 -fPIC" CPPFLAGS="-I$DEPS/include${EXTRA_SYSROOT:+ -I$EXTRA_SYSROOT/include}"
+export LDFLAGS="-L$DEPS/lib${EXTRA_SYSROOT:+ -L$EXTRA_SYSROOT/lib} -Wl,-z,max-page-size=16384"
+export xorg_cv_malloc0_returns_null=yes
+BUILD_TRIPLE="$(gcc -dumpmachine)"
+
+fetch() { # url -> cetak direktori source
+  local url=$1 f="$WORK/dl/$(basename "$1")" d
+  [ -f "$f" ] || curl -fsSL --retry 3 -o "$f" "$url"
+  d="$(basename "$f")"; d="${d%.tar.*}"
+  [ -d "$WORK/deps-src/$d" ] || tar -xf "$f" -C "$WORK/deps-src"
+  echo "$WORK/deps-src/$d"
+}
+
+ac() { # nama url [argumen configure...]
+  local name=$1 url=$2; shift 2
+  [ -f "$STAMP/$name" ] && return 0
+  log "deps (autotools): $name"
+  local src; src="$(fetch "$url")"
+  rm -rf "$WORK/deps-build/$name"; mkdir -p "$WORK/deps-build/$name"
+  ( cd "$WORK/deps-build/$name"
+    "$src/configure" --host="$TRIPLE" --build="$BUILD_TRIPLE" --prefix="$DEPS" \
+      --disable-static --enable-shared --disable-docs --disable-specs "$@"
+    make -j"$JOBS"; make install )
+  find "$DEPS" -name '*.la' -delete
+  touch "$STAMP/$name"
+}
+
+CROSS="$WORK/android-aarch64.cross"
+cat > "$CROSS" <<CEOF
+[binaries]
+c = '$CC_T'
+cpp = '$NDK_BIN/${TRIPLE}${SDK}-clang++'
+ar = '$NDK_BIN/llvm-ar'
+strip = '$NDK_BIN/llvm-strip'
+pkg-config = 'pkg-config'
+[host_machine]
+system = 'android'
+cpu_family = 'aarch64'
+cpu = 'armv8-a'
+endian = 'little'
+[properties]
+needs_exe_wrapper = true
+pkg_config_libdir = ['$DEPS/lib/pkgconfig', '$DEPS/share/pkgconfig']
+[built-in options]
+c_args = ['-O2', '-fPIC', '-I$DEPS/include']
+c_link_args = ['-L$DEPS/lib', '-Wl,-z,max-page-size=16384']
+CEOF
+
+mes() { # nama url [opsi meson...]
+  local name=$1 url=$2; shift 2
+  [ -f "$STAMP/$name" ] && return 0
+  log "deps (meson): $name"
+  local src; src="$(fetch "$url")"
+  rm -rf "$WORK/deps-build/$name"
+  ( env -u CC -u CXX -u CFLAGS -u CPPFLAGS -u LDFLAGS -u AR -u RANLIB -u STRIP -u NM \
+      meson setup "$WORK/deps-build/$name" "$src" --cross-file "$CROSS" \
+        --prefix="$DEPS" --libdir=lib --buildtype=release "$@"
+    ninja -C "$WORK/deps-build/$name" install )
+  touch "$STAMP/$name"
+}
+
+XORG=https://xorg.freedesktop.org/archive/individual
+
+# ---------- Wayland ----------
+ac libffi https://github.com/libffi/libffi/releases/download/v3.4.6/libffi-3.4.6.tar.gz
+mes wayland https://gitlab.freedesktop.org/wayland/wayland/-/releases/1.23.1/downloads/wayland-1.23.1.tar.xz \
+  -Dscanner=false -Dlibraries=true -Ddocumentation=false -Dtests=false -Ddtd_validation=false
+mes libxkbcommon https://xkbcommon.org/download/libxkbcommon-1.7.0.tar.xz \
+  -Denable-x11=false -Denable-wayland=false -Denable-docs=false -Denable-tools=false \
+  -Denable-xkbregistry=false -Denable-bash-completion=false -Dxkb-config-root=/usr/share/X11/xkb
+
+# wayland-scanner memakai binary host; sediakan .pc agar configure Wine menemukannya
+WS_VER="$(wayland-scanner --version 2>&1 | awk '{print $2}')"
+cat > "$DEPS/lib/pkgconfig/wayland-scanner.pc" <<PCEOF
+prefix=/usr
+wayland_scanner=$(command -v wayland-scanner)
+Name: Wayland Scanner
+Description: Wayland scanner (host)
+Version: ${WS_VER:-1.22.0}
+PCEOF
+[ -f /usr/share/pkgconfig/wayland-protocols.pc ] && cp /usr/share/pkgconfig/wayland-protocols.pc "$DEPS/share/pkgconfig/"
+
+# ---------- Freetype ----------
+ac freetype https://download.savannah.gnu.org/releases/freetype/freetype-2.13.3.tar.xz \
+  --without-harfbuzz --without-png --without-brotli --without-bzip2
+
+# ---------- X11 ----------
+if [ "$ENABLE_X11" = "1" ]; then
+  ac xorgproto  $XORG/proto/xorgproto-2024.1.tar.xz
+  ac xcb-proto  $XORG/proto/xcb-proto-1.17.0.tar.xz
+  ac xtrans     $XORG/lib/xtrans-1.5.0.tar.xz
+  ac libXau     $XORG/lib/libXau-1.0.11.tar.xz
+  ac libxcb     $XORG/lib/libxcb-1.17.0.tar.xz
+  ac libX11     $XORG/lib/libX11-1.8.10.tar.xz --disable-ipv6
+  ac libXext    $XORG/lib/libXext-1.3.6.tar.xz
+  ac libXrender $XORG/lib/libXrender-0.9.11.tar.xz
+  ac libXfixes  $XORG/lib/libXfixes-6.0.1.tar.xz
+  ac libXi      $XORG/lib/libXi-1.8.2.tar.xz
+  ac libXrandr  $XORG/lib/libXrandr-1.5.4.tar.xz
+  ac libXcursor $XORG/lib/libXcursor-1.2.3.tar.xz
+  ac libXcomposite $XORG/lib/libXcomposite-0.4.6.tar.xz
+  ac libXinerama   $XORG/lib/libXinerama-1.1.5.tar.xz
+fi
+log "Dependensi selesai -> $DEPS"

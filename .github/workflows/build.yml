@@ -1,0 +1,84 @@
+name: Build Proton arm64ec (.wcp)
+
+on:
+  workflow_dispatch:
+    inputs:
+      proton_version:
+        description: "Versi paket (mis. 10.0-4, 11.0-2)"
+        default: "11.0-2"
+      version_code:
+        description: "versionCode (integer)"
+        default: "1"
+      source_repo:
+        description: "Repo Wine/Proton (fork bionic)"
+        default: "https://github.com/GameNative/proton-wine.git"
+      source_ref:
+        description: "Branch/tag/commit (kosong = default branch)"
+        default: ""
+      android_sdk:
+        description: "Android API level"
+        type: choice
+        options: ["28", "35"]
+        default: "28"
+      compression:
+        description: "Kompresi .wcp"
+        type: choice
+        options: ["zstd", "xz"]
+        default: "zstd"
+      enable_x11:
+        description: "Bangun winex11.drv juga"
+        type: boolean
+        default: true
+      bundle_x11_libs:
+        description: "Sertakan libX11 dkk di .wcp"
+        type: boolean
+        default: true
+      prefix_pack_source:
+        description: "URL prefixPack.txz atau .wcp yang berisi prefixPack.txz"
+        default: ""
+      publish_release:
+        description: "Upload ke GitHub Release"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    env:
+      PROTON_VERSION: ${{ inputs.proton_version }}
+      VERSION_CODE: ${{ inputs.version_code }}
+      SOURCE_REPO: ${{ inputs.source_repo }}
+      SOURCE_REF: ${{ inputs.source_ref }}
+      ANDROID_SDK: ${{ inputs.android_sdk }}
+      WCP_COMPRESSION: ${{ inputs.compression }}
+      ENABLE_X11: ${{ inputs.enable_x11 && '1' || '0' }}
+      BUNDLE_X11_LIBS: ${{ inputs.bundle_x11_libs && '1' || '0' }}
+      PREFIX_PACK_SOURCE: ${{ inputs.prefix_pack_source }}
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: |
+            toolchains
+            work/dl
+            .ccache
+          key: toolchains-${{ inputs.android_sdk }}-${{ hashFiles('config/build.env') }}
+      - name: Build
+        run: ./build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: proton-${{ inputs.proton_version }}-arm64ec
+          path: out/*
+      - name: Release
+        if: ${{ inputs.publish_release }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "proton-${PROTON_VERSION}-arm64ec-${VERSION_CODE}" out/* \
+            --title "Proton ${PROTON_VERSION} arm64ec + winewayland" \
+            --notes "Proton ${PROTON_VERSION} (arm64ec, bionic) dengan winewayland.drv. Source: ${SOURCE_REPO} ${SOURCE_REF}"

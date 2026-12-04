@@ -1,0 +1,6 @@
+{
+  "name": "proton-arm64ec-wcp",
+  "image": "mcr.microsoft.com/devcontainers/base:ubuntu-24.04",
+  "hostRequirements": { "cpus": 8, "memory": "16gb", "storage": "64gb" },
+  "postCreateCommand": "bash scripts/setup-host.sh"
+}
