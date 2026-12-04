@@ -18,6 +18,10 @@ export AR="$NDK_BIN/llvm-ar" RANLIB="$NDK_BIN/llvm-ranlib" STRIP="$NDK_BIN/llvm-
 export CFLAGS="-O2 -g0 -fPIC" CPPFLAGS="-I$DEPS/include${EXTRA_SYSROOT:+ -I$EXTRA_SYSROOT/include}"
 export LDFLAGS="-L$DEPS/lib${EXTRA_SYSROOT:+ -L$EXTRA_SYSROOT/lib} -Wl,-z,max-page-size=16384"
 export xorg_cv_malloc0_returns_null=yes
+
+# Bionic tidak punya libpthread (sudah di libc), tapi libX11 dkk tetap memakai -lpthread.
+# Sediakan arsip kosong supaya linker tidak gagal.
+[ -f "$DEPS/lib/libpthread.a" ] || printf '!<arch>\n' > "$DEPS/lib/libpthread.a"
 BUILD_TRIPLE="$(gcc -dumpmachine)"
 
 fetch() { # url -> cetak direktori source

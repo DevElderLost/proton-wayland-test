@@ -75,6 +75,10 @@ jobs:
             work/dl
             .ccache
           key: toolchains-${{ inputs.android_sdk }}-${{ hashFiles('config/build.env') }}
+      - uses: actions/cache@v4
+        with:
+          path: work/deps-prefix
+          key: deps-${{ inputs.android_sdk }}-${{ inputs.enable_x11 }}-${{ hashFiles('scripts/build-deps.sh') }}
       - name: Build
         run: ./build.sh
       - uses: actions/upload-artifact@v4
