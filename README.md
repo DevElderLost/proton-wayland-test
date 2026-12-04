@@ -11,7 +11,15 @@ yang bisa dipasang di Winlator bionic / turunannya (Cmod, Ludashi, dll).
 #       --prefix-pack <url|path>  --no-x11  --skip-setup
 ```
 
-Hasil: `out/proton-<versi>-arm64ec.wcp` + `.sha256`.
+Hasil: `out/proton-<versi>-arm64ec.<ekstensi>` + `.sha256`.
+
+Format keluaran diatur dengan `--format` / `OUTPUT_FORMAT` (atau input `output_format` di workflow):
+
+| Nilai | Hasil |
+|---|---|
+| `wcp` (default) | `.wcp` lengkap dengan `profile.json` dan `prefixPack.txz` |
+| `tar.xz` / `tar.zst` | arsip polos `bin/ lib/ share/`, tanpa prefixPack dan tanpa `profile.json` |
+| `all` atau `wcp,tar.zst` | beberapa format sekaligus |
 
 Atau lewat GitHub Actions: tab **Actions → Build Proton arm64ec (.wcp) → Run workflow**
 (versi, versionCode, source repo/ref, SDK, kompresi bisa diisi dari form).

@@ -20,8 +20,13 @@ on:
         type: choice
         options: ["28", "35"]
         default: "28"
+      output_format:
+        description: "Format keluaran (tar.* = tanpa prefixPack)"
+        type: choice
+        options: ["wcp", "tar.xz", "tar.zst", "all"]
+        default: "wcp"
       compression:
-        description: "Kompresi .wcp"
+        description: "Kompresi isi .wcp"
         type: choice
         options: ["zstd", "xz"]
         default: "zstd"
@@ -54,10 +59,12 @@ jobs:
       SOURCE_REPO: ${{ inputs.source_repo }}
       SOURCE_REF: ${{ inputs.source_ref }}
       ANDROID_SDK: ${{ inputs.android_sdk }}
+      OUTPUT_FORMAT: ${{ inputs.output_format }}
       WCP_COMPRESSION: ${{ inputs.compression }}
       ENABLE_X11: ${{ inputs.enable_x11 && '1' || '0' }}
       BUNDLE_X11_LIBS: ${{ inputs.bundle_x11_libs && '1' || '0' }}
       PREFIX_PACK_SOURCE: ${{ inputs.prefix_pack_source }}
+      GITHUB_TOKEN: ${{ github.token }}
       CCACHE_DIR: ${{ github.workspace }}/.ccache
     steps:
       - uses: actions/checkout@v4

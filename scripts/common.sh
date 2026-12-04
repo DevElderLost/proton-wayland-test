@@ -10,7 +10,7 @@ OUT="$ROOT/out"
 DEPS="$WORK/deps-prefix"
 NDK_HOME="$TOOLCHAINS/android-ndk-$NDK_VERSION"
 NDK_BIN="$NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
-LLVM_MINGW="$TOOLCHAINS/llvm-mingw-$LLVM_MINGW_VERSION-ucrt-ubuntu-20.04-x86_64"
+LLVM_MINGW="$TOOLCHAINS/llvm-mingw"
 TRIPLE=aarch64-linux-android
 JOBS="${JOBS:-$(nproc)}"
 

@@ -69,7 +69,7 @@ mes() { # nama url [opsi meson...]
   log "deps (meson): $name"
   local src; src="$(fetch "$url")"
   rm -rf "$WORK/deps-build/$name"
-  ( env -u CC -u CXX -u CFLAGS -u CPPFLAGS -u LDFLAGS -u AR -u RANLIB -u STRIP -u NM \
+  ( env -u CC -u CXX -u CFLAGS -u CPPFLAGS -u LDFLAGS -u AR -u RANLIB -u STRIP -u NM -u PKG_CONFIG_LIBDIR \
       meson setup "$WORK/deps-build/$name" "$src" --cross-file "$CROSS" \
         --prefix="$DEPS" --libdir=lib --buildtype=release "$@"
     ninja -C "$WORK/deps-build/$name" install )
@@ -80,7 +80,10 @@ XORG=https://xorg.freedesktop.org/archive/individual
 
 # ---------- Wayland ----------
 ac libffi https://github.com/libffi/libffi/releases/download/v3.4.6/libffi-3.4.6.tar.gz
-mes wayland https://gitlab.freedesktop.org/wayland/wayland/-/releases/1.23.1/downloads/wayland-1.23.1.tar.xz \
+# meson wayland (cross) mewajibkan wayland-scanner host dengan versi SAMA -> ikuti versi apt
+WL_VER="$(env -u PKG_CONFIG_LIBDIR pkg-config --modversion wayland-scanner)"
+[ -n "$WL_VER" ] || die "wayland-scanner.pc host tidak ditemukan (apt: libwayland-dev)"
+mes wayland "https://gitlab.freedesktop.org/wayland/wayland/-/releases/$WL_VER/downloads/wayland-$WL_VER.tar.xz" \
   -Dscanner=false -Dlibraries=true -Ddocumentation=false -Dtests=false -Ddtd_validation=false
 mes libxkbcommon https://xkbcommon.org/download/libxkbcommon-1.7.0.tar.xz \
   -Denable-x11=false -Denable-wayland=false -Denable-docs=false -Denable-tools=false \
