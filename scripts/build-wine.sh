@@ -22,6 +22,12 @@ if [ ! -d "$SRC/.git" ]; then
     log "Terapkan patch tambahan: $(basename "$p")"; git -C "$SRC" apply "$p"
   done
 fi
+# Fork Proton biasanya tidak menyertakan `configure` hasil generate -> buat dengan autoreconf
+if [ ! -x "$SRC/configure" ]; then
+  log "autoreconf (configure belum ada di source)"
+  ( cd "$SRC" && autoreconf -f ) || die "autoreconf gagal"
+  [ -x "$SRC/configure" ] || die "configure tidak terbentuk setelah autoreconf"
+fi
 [ -d "$SRC/dlls/winewayland.drv" ] || die "Source ini tidak punya dlls/winewayland.drv (Wine terlalu lama?)"
 log "Source: $(git -C "$SRC" log -1 --format='%h %s')"
 
