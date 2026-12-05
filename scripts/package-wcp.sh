@@ -52,6 +52,26 @@ if [ -f "$WL_SO" ]; then
   patchelf --set-rpath '$ORIGIN/../..' "$WL_SO"
   for b in "${BUNDLED[@]}"; do patchelf --set-rpath '$ORIGIN' "$b"; done
   log "RUNPATH winewayland.so = \$ORIGIN/../.. ; ${#BUNDLED[@]} pustaka bundel = \$ORIGIN"
+  # Verifikasi akhir meniru pemuat Android: tiap NEEDED non-sistem milik winewayland.so dan pustaka bundel harus
+  # ditemukan lewat RUNPATH ($ORIGIN) masing-masing. Tanpa ini paket bisa lolos build tetapi di Winlator
+  # dlopen gagal ("cannot find libxkbcommon.so") -> Wine tanpa driver display -> crash.
+  verify_fail=()
+  for f in "$WL_SO" "${BUNDLED[@]}"; do
+    rp="$("$READELF" -d "$f" 2>/dev/null | sed -n 's/.*(RUNPATH).*\[\(.*\)\].*/\1/p; s/.*(RPATH).*\[\(.*\)\].*/\1/p' | head -n 1)"
+    [ -n "$rp" ] || { verify_fail+=("$(basename "$f"): tanpa RUNPATH"); continue; }
+    dir="$(dirname "$f")"
+    for n in $(needed_of "$f"); do
+      is_system_lib "$n" && continue
+      ok=0
+      IFS=: read -r -a rps <<< "$rp"
+      for r in "${rps[@]}"; do
+        [ -e "${r//\$ORIGIN/$dir}/$n" ] && { ok=1; break; }
+      done
+      [ "$ok" = 1 ] || verify_fail+=("$(basename "$f") -> $n tidak ketemu lewat RUNPATH '$rp'")
+    done
+  done
+  [ "${#verify_fail[@]}" -eq 0 ] || die "Verifikasi pustaka winewayland gagal: ${verify_fail[*]}"
+  log "Verifikasi OK: semua NEEDED winewayland.so ditemukan lewat RUNPATH"
 else
   log "winewayland.so tidak ada di stage; lewati bundling pustaka wayland"
 fi
