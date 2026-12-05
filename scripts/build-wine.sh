@@ -22,6 +22,17 @@ if [ ! -d "$SRC/.git" ]; then
     log "Terapkan patch tambahan: $(basename "$p")"; git -C "$SRC" apply "$p"
   done
 fi
+# bionic tidak punya shm_open/shm_unlink -> sisipkan shim setelah #include terakhir (idempoten).
+# Sengaja BUKAN -include/CFLAGS: itu meng-include header libc sebelum config.h (_GNU_SOURCE) dan
+# merusak deklarasi pipe2/strchrnul/futimes/process_vm_readv di file lain.
+for f in dlls/ntdll/unix/fsync.c server/fsync.c; do
+  [ -f "$SRC/$f" ] || continue
+  grep -q 'bionic-shm.h' "$SRC/$f" && continue
+  last="$(grep -n '^[[:space:]]*#[[:space:]]*include' "$SRC/$f" | tail -n 1 | cut -d: -f1)"
+  [ -n "$last" ] || continue
+  sed -i "${last}a #define BIONIC_SHM_WANTED 1\n#include \"$ROOT/scripts/compat/bionic-shm.h\"" "$SRC/$f"
+  log "Shim shm_open disisipkan di $f (setelah baris $last)"
+done
 # Fork Proton biasanya tidak menyertakan `configure` hasil generate -> buat dengan autoreconf
 if [ ! -x "$SRC/configure" ]; then
   log "autoreconf (configure belum ada di source)"
@@ -192,7 +203,7 @@ done
 # wineandroid.drv (fork Proton 11) tidak sinkron dengan API win32u/opengl terbaru -> gagal compile
 # (init.c/opengl.c/window.c/dllmain.c). Winlator memakai winex11/winewayland, jadi dimatikan.
 # shm_open/shm_unlink tidak ada di bionic (dlls/ntdll/unix/fsync.c, server/fsync.c) -> shim lewat
-# scripts/compat/bionic-shm.h yang di-inject dengan -include.
+# scripts/compat/bionic-shm.h yang disisipkan setelah #include terakhir kedua fsync.c (lihat atas).
 # dlls/amd_ags_x64/unixlib.c meng-include <xf86drm.h>/<amdgpu.h> tanpa guard HAVE_* (libdrm tidak ada di bionic)
 # -> "fatal error: 'xf86drm.h' file not found". AGS hanya untuk GPU AMD, tidak relevan di Android -> dimatikan.
 if [ ! -f "$BLD/Makefile" ]; then
@@ -209,7 +220,7 @@ if [ ! -f "$BLD/Makefile" ]; then
       --without-oss --without-alsa --without-cups --without-sane --without-gphoto \
       --without-v4l2 --without-usb --without-krb5 --without-capi --without-pcap \
       CC="$CC_T" CXX="${CCP}$NDK_BIN/${TRIPLE}${SDK}-clang++" \
-      CFLAGS="-O2 -g0 -fPIC $INC -include $ROOT/scripts/compat/bionic-shm.h" CPPFLAGS="$INC" \
+      CFLAGS="-O2 -g0 -fPIC $INC" CPPFLAGS="$INC" \
       LDFLAGS="$LIB -Wl,-z,max-page-size=16384" \
       CROSSCFLAGS="-O2 -g0" )
   grep -E 'winewayland|WAYLAND|XKBCOMMON' "$BLD/config.log" | head -n 20 || true
