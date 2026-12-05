@@ -266,6 +266,20 @@ if [ -d "$STAGE/arm64-v8a" ]; then
   log "Ratakan layout install: arm64-v8a/{bin,lib} -> {bin,lib}"
   cp -a "$STAGE/arm64-v8a/." "$STAGE/" && rm -rf "$STAGE/arm64-v8a"
 fi
+# Fork ini menaruh loader di lib/wine/aarch64-unix/, padahal Winlator memanggil <opt>/bin/wine
+# (dan symlink bin/winecfg, bin/wineboot, dst. menunjuk ke "wine"). Tanpa bin/wine hasilnya
+# error=2 (ENOENT) dan Winlator loading tanpa akhir. Salin (bukan symlink) supaya Wine
+# menghitung folder dll dari lokasi bin/, seperti Proton asli.
+for f in wine wine-preloader; do
+  if [ ! -e "$STAGE/bin/$f" ] && [ -f "$STAGE/lib/wine/aarch64-unix/$f" ]; then
+    log "Salin loader $f -> bin/"
+    cp -f "$STAGE/lib/wine/aarch64-unix/$f" "$STAGE/bin/$f"
+  fi
+  [ -f "$STAGE/bin/$f" ] && chmod 755 "$STAGE/bin/$f"
+done
+[ -f "$STAGE/bin/wine" ] || die "bin/wine tidak ada di stage (loader tidak ditemukan di bin/ maupun lib/wine/aarch64-unix)"
+BROKEN="$(find "$STAGE/bin" -xtype l 2>/dev/null)"
+[ -z "$BROKEN" ] || die "Symlink putus di bin/: $(echo "$BROKEN" | tr '\n' ' ')"
 [ -d "$STAGE/bin" ] || die "Hasil install tidak punya bin/ (isi stage: $(ls -A "$STAGE" | tr '\n' ' '))"
 [ -d "$STAGE/lib/wine" ] || die "Hasil install tidak punya lib/wine (isi stage: $(ls -A "$STAGE" | tr '\n' ' '))"
 rm -rf "$STAGE/include" "$STAGE/share/man" "$STAGE/share/applications"
