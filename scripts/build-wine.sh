@@ -258,6 +258,16 @@ MAKE_OPTS=(); [ "${MAKE_KEEP_GOING:-1}" = 1 ] && MAKE_OPTS+=(-k)
 run_heal make -C "$BLD" -j"$JOBS" "${MAKE_OPTS[@]}"
 rm -rf "$STAGE"; mkdir -p "$STAGE"
 make -C "$BLD" install DESTDIR="$STAGE"
+# configure fork ini mengisi bindir/libdir = <prefix>/arm64-v8a/{bin,lib} -> hasil install ada di
+# $STAGE/arm64-v8a/..., padahal package-wcp.sh (profile.json binPath=bin, libPath=lib) mengharapkan
+# $STAGE/bin & $STAGE/lib ("Stage kosong, jalankan scripts/build-wine.sh dulu"). Ratakan; hubungan
+# relatif bin/ -> ../lib/wine tetap sama, jadi Wine tetap menemukan dll-nya.
+if [ -d "$STAGE/arm64-v8a" ]; then
+  log "Ratakan layout install: arm64-v8a/{bin,lib} -> {bin,lib}"
+  cp -a "$STAGE/arm64-v8a/." "$STAGE/" && rm -rf "$STAGE/arm64-v8a"
+fi
+[ -d "$STAGE/bin" ] || die "Hasil install tidak punya bin/ (isi stage: $(ls -A "$STAGE" | tr '\n' ' '))"
+[ -d "$STAGE/lib/wine" ] || die "Hasil install tidak punya lib/wine (isi stage: $(ls -A "$STAGE" | tr '\n' ' '))"
 rm -rf "$STAGE/include" "$STAGE/share/man" "$STAGE/share/applications"
 
 find "$STAGE" -name 'winewayland*' | sort
