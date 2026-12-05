@@ -28,6 +28,18 @@ if [ ! -x "$SRC/configure" ]; then
   ( cd "$SRC" && autoreconf -f ) || die "autoreconf gagal"
   [ -x "$SRC/configure" ] || die "configure tidak terbentuk setelah autoreconf"
 fi
+# File hasil generate yang biasanya ikut ter-commit di Wine upstream, tapi tidak ada di fork ini
+gen_missing() { local f; for f in "$@"; do [ -e "$SRC/$f" ] || return 0; done; return 1; }
+if gen_missing server/request.h server/trace.c include/wine/server_protocol.h; then
+  log "generate: tools/make_requests"
+  ( cd "$SRC" && perl ./tools/make_requests ) || die "make_requests gagal"
+fi
+if gen_missing include/wine/vulkan.h include/wine/vulkan_driver.h; then
+  log "generate: dlls/winevulkan/make_vulkan"
+  ( cd "$SRC/dlls/winevulkan" && { python3 ./make_vulkan || python3 ./make_vulkan -X; } ) \
+    || die "make_vulkan gagal (butuh vk.xml/video.xml di dlls/winevulkan atau akses internet)"
+  gen_missing include/wine/vulkan.h && die "include/wine/vulkan.h tetap tidak terbentuk"
+fi
 [ -d "$SRC/dlls/winewayland.drv" ] || die "Source ini tidak punya dlls/winewayland.drv (Wine terlalu lama?)"
 log "Source: $(git -C "$SRC" log -1 --format='%h %s')"
 
