@@ -189,6 +189,10 @@ for m in wayland-client xkbcommon xkbregistry; do
   pkg-config --exists "$m" || die "$m.pc tidak ada di $DEPS (hapus cache deps-prefix lalu jalankan scripts/build-deps.sh)"
 done
 
+# wineandroid.drv (fork Proton 11) tidak sinkron dengan API win32u/opengl terbaru -> gagal compile
+# (init.c/opengl.c/window.c/dllmain.c). Winlator memakai winex11/winewayland, jadi dimatikan.
+# shm_open/shm_unlink tidak ada di bionic (dlls/ntdll/unix/fsync.c, server/fsync.c) -> shim lewat
+# scripts/compat/bionic-shm.h yang di-inject dengan -include.
 # dlls/amd_ags_x64/unixlib.c meng-include <xf86drm.h>/<amdgpu.h> tanpa guard HAVE_* (libdrm tidak ada di bionic)
 # -> "fatal error: 'xf86drm.h' file not found". AGS hanya untuk GPU AMD, tidak relevan di Android -> dimatikan.
 if [ ! -f "$BLD/Makefile" ]; then
@@ -199,13 +203,13 @@ if [ ! -f "$BLD/Makefile" ]; then
       --host="$TRIPLE" --prefix=/ \
       --with-wine-tools="$TOOLS" \
       --enable-archs=arm64ec,aarch64,i386 \
-      --disable-tests --disable-amd_ags_x64 \
+      --disable-tests --disable-amd_ags_x64 --disable-wineandroid_drv \
       --with-wayland --with-freetype \
       "${X_OPTS[@]}" \
       --without-oss --without-alsa --without-cups --without-sane --without-gphoto \
       --without-v4l2 --without-usb --without-krb5 --without-capi --without-pcap \
       CC="$CC_T" CXX="${CCP}$NDK_BIN/${TRIPLE}${SDK}-clang++" \
-      CFLAGS="-O2 -g0 -fPIC $INC" CPPFLAGS="$INC" \
+      CFLAGS="-O2 -g0 -fPIC $INC -include $ROOT/scripts/compat/bionic-shm.h" CPPFLAGS="$INC" \
       LDFLAGS="$LIB -Wl,-z,max-page-size=16384" \
       CROSSCFLAGS="-O2 -g0" )
   grep -E 'winewayland|WAYLAND|XKBCOMMON' "$BLD/config.log" | head -n 20 || true
