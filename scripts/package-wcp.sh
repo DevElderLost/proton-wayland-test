@@ -15,6 +15,47 @@ bundle() { local f; for f in "$@"; do [ -e "$f" ] && cp -L "$f" "$STAGE/lib/$(ba
 bundle "$DEPS"/lib/libwayland-client.so.0 "$DEPS"/lib/libwayland-cursor.so.0 \
        "$DEPS"/lib/libxkbcommon.so.0 "$DEPS"/lib/libxkbregistry.so.0 "$DEPS"/lib/libxml2.so.2 \
        "$DEPS"/lib/libffi.so.8 "$DEPS"/lib/libfreetype.so.6
+# winewayland.so mencatat NEEDED dengan nama TANPA versi (libwayland-client.so, libwayland-egl.so, libxkbcommon.so,
+# libxkbregistry.so), sedangkan bundle() di atas hanya menyalin nama berversi (*.so.0) dan diam-diam melewatkan yang
+# tidak ada -> arsip keluar tanpa satu pun pustaka, dlopen gagal dan Wine melapor "no driver could be loaded".
+# Di sini pustaka diambil dari NEEDED yang sebenarnya (rekursif), disalin dengan NAMA PERSIS seperti yang diminta,
+# dan build gagal bila ada yang tidak ketemu. Dicari pemuat Android lewat RUNPATH ($ORIGIN), karena Winlator hanya
+# mengisi LD_LIBRARY_PATH dengan imagefs/usr/lib dan /system/lib64.
+READELF="$(command -v llvm-readelf || command -v readelf || true)"
+[ -n "$READELF" ] || die "readelf tidak ditemukan (apt: binutils)"
+needed_of() { "$READELF" -d "$1" 2>/dev/null | sed -n 's/.*(NEEDED).*\[\(.*\)\].*/\1/p'; }
+find_dep() { local n=$1 f; for f in "$DEPS/lib/$n" "$DEPS/lib/$n".[0-9]*; do [ -e "$f" ] && { echo "$f"; return 0; }; done; return 1; }
+is_system_lib() { case "$1" in libc.so|libm.so|libdl.so|liblog.so|libz.so|libandroid.so|libEGL.so|libGLESv1_CM.so|libGLESv2.so|libvulkan.so|libstdc++.so|ntdll.so|win32u.so) return 0;; esac; return 1; }
+UNIX_DIR="$STAGE/lib/wine/aarch64-unix"
+WL_SO="$UNIX_DIR/winewayland.so"
+BUNDLED=()
+if [ -f "$WL_SO" ]; then
+  queue=("$WL_SO"); seen=" "; missing=()
+  while [ "${#queue[@]}" -gt 0 ]; do
+    item="${queue[0]}"; queue=("${queue[@]:1}")
+    for n in $(needed_of "$item"); do
+      case "$seen" in *" $n "*) continue;; esac
+      seen+="$n "
+      is_system_lib "$n" && continue
+      [ -e "$UNIX_DIR/$n" ] && continue
+      if src="$(find_dep "$n")"; then
+        cp -L "$src" "$STAGE/lib/$n"; chmod 755 "$STAGE/lib/$n"
+        log "bundle $n <- $src"
+        BUNDLED+=("$STAGE/lib/$n"); queue+=("$STAGE/lib/$n")
+      else
+        missing+=("$n (dibutuhkan $(basename "$item"))")
+      fi
+    done
+  done
+  [ "${#missing[@]}" -eq 0 ] || die "Pustaka NEEDED tidak ditemukan di $DEPS/lib: ${missing[*]}"
+  command -v patchelf >/dev/null || die "patchelf tidak ada (apt: patchelf)"
+  patchelf --set-rpath '$ORIGIN/../..' "$WL_SO"
+  for b in "${BUNDLED[@]}"; do patchelf --set-rpath '$ORIGIN' "$b"; done
+  log "RUNPATH winewayland.so = \$ORIGIN/../.. ; ${#BUNDLED[@]} pustaka bundel = \$ORIGIN"
+else
+  log "winewayland.so tidak ada di stage; lewati bundling pustaka wayland"
+fi
+
 if [ "$ENABLE_X11" = "1" ] && [ "$BUNDLE_X11_LIBS" = "1" ]; then
   shopt -s nullglob
   bundle "$DEPS"/lib/libX*.so.[0-9] "$DEPS"/lib/libxcb*.so.[0-9] "$DEPS"/lib/libxcb*.so.[0-9][0-9]
