@@ -52,6 +52,9 @@ gen_vulkan() { [ -f "$SRC/dlls/winevulkan/make_vulkan" ] || return 1
 gen_unicode() { [ -f "$SRC/tools/make_unicode" ] || return 1
   log "generate: tools/make_unicode (butuh akses internet untuk data Unicode)"; ( cd "$SRC" && perl ./tools/make_unicode ); }
 gen_configure() { log "autoreconf"; ( cd "$SRC" && autoreconf -f ); }
+# wrc/wmc dari wine-tools mencari <TOOLS>/nls/locale.nls (tools.h: get_nlsdir -> bindir/../../nls), padahal
+# `make __tooldeps__` hanya membangun tools/*, jadi folder itu kosong -> "Error: unable to load locale.nls".
+link_tools_nls() { local f; mkdir -p "$TOOLS/nls"; for f in "$SRC"/nls/*.nls; do ln -sf "$f" "$TOOLS/nls/${f##*/}"; done; }
 
 diag_wayland() {
   log "Diagnosa wayland (PKG_CONFIG=${PKG_CONFIG:-<kosong>}, PKG_CONFIG_LIBDIR=${PKG_CONFIG_LIBDIR:-<kosong>})"
@@ -94,6 +97,9 @@ heal_from_log() { # $1 = file log
     log "Self-heal: set PKG_CONFIG=pkg-config"; export PKG_CONFIG=pkg-config; tried=1
   fi
   if grep -q -i "wayland" "$lg" 2>/dev/null && grep -q "not found" "$lg" 2>/dev/null; then diag_wayland; fi
+  if grep -q "unable to load locale.nls" "$lg" 2>/dev/null; then
+    log "Self-heal: tautkan nls/*.nls ke wine-tools"; link_tools_nls; tried=1
+  fi
   [ "$tried" = 1 ] && return 0
   [ -n "$miss" ] || return 1
   log "Self-heal: file hilang menurut log -> $(echo $miss | tr '\n' ' ')"
@@ -157,6 +163,7 @@ if [ ! -f "$TOOLS/.done" ]; then
     run_heal make -j"$JOBS" __tooldeps__ )
   touch "$TOOLS/.done"
 fi
+link_tools_nls
 
 # ---------- Cross configure ----------
 export PATH="$LLVM_MINGW/bin:$NDK_BIN:$PATH"
@@ -178,6 +185,8 @@ for m in wayland-client xkbcommon xkbregistry; do
   pkg-config --exists "$m" || die "$m.pc tidak ada di $DEPS (hapus cache deps-prefix lalu jalankan scripts/build-deps.sh)"
 done
 
+# dlls/amd_ags_x64/unixlib.c meng-include <xf86drm.h>/<amdgpu.h> tanpa guard HAVE_* (libdrm tidak ada di bionic)
+# -> "fatal error: 'xf86drm.h' file not found". AGS hanya untuk GPU AMD, tidak relevan di Android -> dimatikan.
 if [ ! -f "$BLD/Makefile" ]; then
   log "Configure (arm64ec,aarch64,i386 + winewayland.drv)"
   rm -rf "$BLD"; mkdir -p "$BLD"
@@ -186,7 +195,7 @@ if [ ! -f "$BLD/Makefile" ]; then
       --host="$TRIPLE" --prefix=/ \
       --with-wine-tools="$TOOLS" \
       --enable-archs=arm64ec,aarch64,i386 \
-      --disable-tests \
+      --disable-tests --disable-amd_ags_x64 \
       --with-wayland --with-freetype \
       "${X_OPTS[@]}" \
       --without-oss --without-alsa --without-cups --without-sane --without-gphoto \
