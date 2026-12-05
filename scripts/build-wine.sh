@@ -278,6 +278,15 @@ for f in wine wine-preloader; do
   [ -f "$STAGE/bin/$f" ] && chmod 755 "$STAGE/bin/$f"
 done
 [ -f "$STAGE/bin/wine" ] || die "bin/wine tidak ada di stage (loader tidak ditemukan di bin/ maupun lib/wine/aarch64-unix)"
+# Loader fork ini dikompilasi mencari ntdll.so di direktorinya sendiri: tanpa ini Winlator mencetak
+# "wine: could not load ntdll.so: ... /bin/ntdll.so not found" lalu Wine langsung berhenti.
+# Pakai symlink relatif (bukan salinan): ntdll.so menghitung dll_dir lewat realpath() dirinya,
+# jadi lokasi aslinya (lib/wine/aarch64-unix) tetap dipakai.
+if [ ! -e "$STAGE/bin/ntdll.so" ] && [ -f "$STAGE/lib/wine/aarch64-unix/ntdll.so" ]; then
+  log "Symlink bin/ntdll.so -> ../lib/wine/aarch64-unix/ntdll.so"
+  ln -s ../lib/wine/aarch64-unix/ntdll.so "$STAGE/bin/ntdll.so"
+fi
+[ -e "$STAGE/bin/ntdll.so" ] || die "bin/ntdll.so tidak ada dan lib/wine/aarch64-unix/ntdll.so tidak ditemukan"
 BROKEN="$(find "$STAGE/bin" -xtype l 2>/dev/null)"
 [ -z "$BROKEN" ] || die "Symlink putus di bin/: $(echo "$BROKEN" | tr '\n' ' ')"
 [ -d "$STAGE/bin" ] || die "Hasil install tidak punya bin/ (isi stage: $(ls -A "$STAGE" | tr '\n' ' '))"
