@@ -184,15 +184,23 @@ rm -f "$_idx"
 log "Source: $(git -C "$SRC" log -1 --format='%h %s')"
 
 # ---------- Tools native (host) ----------
+# sfnt2fon (generator fonts/*.fon) WAJIB dibangun dengan FreeType host; kalau tidak, semua fonts/*.fon gagal:
+# "sfnt2fon needs to be built with FreeType support". Perlu libfreetype-dev di host (setup-host.sh).
+if [ -f "$TOOLS/.done" ] && ! grep -qx freetype "$TOOLS/.done"; then rm -rf "$TOOLS"; fi
 if [ ! -f "$TOOLS/.done" ]; then
+  env -u PKG_CONFIG_LIBDIR -u PKG_CONFIG_PATH pkg-config --exists freetype2 \
+    || die "FreeType host tidak ada (apt: libfreetype-dev), dibutuhkan sfnt2fon untuk fonts/*.fon"
   log "Build wine-tools (host)"
   rm -rf "$TOOLS"; mkdir -p "$TOOLS"
   ( cd "$TOOLS"
     run_heal env -u CC -u CXX -u CFLAGS -u LDFLAGS -u PKG_CONFIG_LIBDIR \
       "$SRC/configure" --enable-win64 --disable-tests --without-mingw --without-x \
-      --without-freetype --without-wayland --without-gstreamer
+      --with-freetype --without-wayland --without-gstreamer
     run_heal make -j"$JOBS" __tooldeps__ )
-  touch "$TOOLS/.done"
+  if "$TOOLS/tools/sfnt2fon/sfnt2fon" 2>&1 | grep -q 'needs to be built with FreeType'; then
+    die "sfnt2fon host terbangun TANPA FreeType (cek libfreetype-dev & log configure wine-tools)"
+  fi
+  echo freetype > "$TOOLS/.done"
 fi
 link_tools_nls
 
