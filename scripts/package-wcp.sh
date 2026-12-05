@@ -52,6 +52,36 @@ if [ -f "$WL_SO" ]; then
   patchelf --set-rpath '$ORIGIN/../..' "$WL_SO"
   for b in "${BUNDLED[@]}"; do patchelf --set-rpath '$ORIGIN' "$b"; done
   log "RUNPATH winewayland.so = \$ORIGIN/../.. ; ${#BUNDLED[@]} pustaka bundel = \$ORIGIN"
+
+  # PENYEBAB CRASH "Wine tanpa driver display" (log Winlator):
+  #   dlopen failed: cannot find "libxkbcommon.so" from verneed[0] in DT_NEEDED list for ".../winewayland.so"
+  # winewayland.so memakai symbol versioning libxkbcommon, jadi .gnu.version_r (verneed) menyimpan NAMA FILE
+  # pustaka itu. Pemuat bionic mencocokkan nama tsb dengan DT_SONAME pustaka yang dimuat (BUKAN dengan nama berkas
+  # atau DT_NEEDED). Pustaka dibundel dengan nama berkas = NEEDED, tetapi DT_SONAME di dalamnya bisa berbeda atau
+  # kosong (mis. salinan libxkbcommon.so.0 yang diganti nama menjadi libxkbcommon.so) -> dlopen ditolak walau
+  # berkasnya ada. Di glibc cek ini tidak ada, jadi hanya terlihat di Android. Samakan SONAME dengan verneed.
+  soname_of() { "$READELF" -d "$1" 2>/dev/null | sed -n 's/.*(SONAME).*\[\(.*\)\].*/\1/p' | head -n 1; }
+  verneed_of() { "$READELF" -V "$1" 2>/dev/null | sed -n 's/.*Version: *[0-9][0-9]* *File: *\([^ ]*\).*/\1/p'; }
+  lib_stem() { local s="${1##*/}"; echo "${s%%.so*}"; }
+  fix_soname() { # $1 = berkas pemakai (winewayland.so atau pustaka bundel)
+    local f=$1 n v want have lib
+    for n in $(needed_of "$f"); do
+      is_system_lib "$n" && continue
+      lib="$STAGE/lib/$n"; [ -f "$lib" ] || continue
+      want="$n"
+      for v in $(verneed_of "$f"); do
+        is_system_lib "$v" && continue
+        if [ "$v" = "$n" ]; then want="$n"; break; fi
+        if [ "$(lib_stem "$v")" = "$(lib_stem "$n")" ]; then want="$v"; fi
+      done
+      have="$(soname_of "$lib")"
+      if [ "$have" != "$want" ]; then
+        log "SONAME $n: '${have:-<kosong>}' -> '$want' (cocokkan verneed milik $(basename "$f"))"
+        patchelf --set-soname "$want" "$lib"
+      fi
+    done
+  }
+  for f in "$WL_SO" "${BUNDLED[@]}"; do fix_soname "$f"; done
   # Verifikasi akhir meniru pemuat Android: tiap NEEDED non-sistem milik winewayland.so dan pustaka bundel harus
   # ditemukan lewat RUNPATH ($ORIGIN) masing-masing. Tanpa ini paket bisa lolos build tetapi di Winlator
   # dlopen gagal ("cannot find libxkbcommon.so") -> Wine tanpa driver display -> crash.
@@ -60,18 +90,30 @@ if [ -f "$WL_SO" ]; then
     rp="$("$READELF" -d "$f" 2>/dev/null | sed -n 's/.*(RUNPATH).*\[\(.*\)\].*/\1/p; s/.*(RPATH).*\[\(.*\)\].*/\1/p' | head -n 1)"
     [ -n "$rp" ] || { verify_fail+=("$(basename "$f"): tanpa RUNPATH"); continue; }
     dir="$(dirname "$f")"
+    sonames=" "; stems=" "
     for n in $(needed_of "$f"); do
       is_system_lib "$n" && continue
       ok=0
       IFS=: read -r -a rps <<< "$rp"
       for r in "${rps[@]}"; do
-        [ -e "${r//\$ORIGIN/$dir}/$n" ] && { ok=1; break; }
+        if [ -e "${r//\$ORIGIN/$dir}/$n" ]; then
+          ok=1; sonames+="$(soname_of "${r//\$ORIGIN/$dir}/$n") "; stems+="$(lib_stem "$n") "; break
+        fi
       done
       [ "$ok" = 1 ] || verify_fail+=("$(basename "$f") -> $n tidak ketemu lewat RUNPATH '$rp'")
     done
+    # Tiru cek verneed pemuat bionic: nama file di .gnu.version_r harus sama dengan DT_SONAME salah satu anak.
+    for v in $(verneed_of "$f"); do
+      is_system_lib "$v" && continue
+      case "$stems" in *" $(lib_stem "$v") "*) ;; *) continue;; esac
+      case "$sonames" in
+        *" $v "*) ;;
+        *) verify_fail+=("$(basename "$f"): verneed '$v' != SONAME pustaka NEEDED (${sonames# }) -> dlopen 'cannot find \"$v\" from verneed'") ;;
+      esac
+    done
   done
   [ "${#verify_fail[@]}" -eq 0 ] || die "Verifikasi pustaka winewayland gagal: ${verify_fail[*]}"
-  log "Verifikasi OK: semua NEEDED winewayland.so ditemukan lewat RUNPATH"
+  log "Verifikasi OK: NEEDED ditemukan lewat RUNPATH dan SONAME cocok dengan verneed"
 else
   log "winewayland.so tidak ada di stage; lewati bundling pustaka wayland"
 fi
