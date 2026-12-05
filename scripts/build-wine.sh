@@ -40,6 +40,73 @@ if gen_missing include/wine/vulkan.h include/wine/vulkan_driver.h; then
     || die "make_vulkan gagal (butuh vk.xml/video.xml di dlls/winevulkan atau akses internet)"
   gen_missing include/wine/vulkan.h && die "include/wine/vulkan.h tetap tidak terbentuk"
 fi
+# ---------- Generator & self-heal ----------
+# Fork Proton sering tidak menyertakan file hasil generate yang di Wine upstream ikut ter-commit
+# (ntsyscalls.h, win32syscalls.h, server_protocol.h, vulkan.h, ...). Tiap generator di bawah idempotent.
+gen_syscalls() { [ -f "$SRC/tools/make_specfiles" ] || return 1
+  log "generate: tools/make_specfiles (ntsyscalls.h, win32syscalls.h)"; ( cd "$SRC" && perl ./tools/make_specfiles ); }
+gen_requests() { [ -f "$SRC/tools/make_requests" ] || return 1
+  log "generate: tools/make_requests"; ( cd "$SRC" && perl ./tools/make_requests ); }
+gen_vulkan() { [ -f "$SRC/dlls/winevulkan/make_vulkan" ] || return 1
+  log "generate: dlls/winevulkan/make_vulkan"; ( cd "$SRC/dlls/winevulkan" && { python3 ./make_vulkan || python3 ./make_vulkan -X; } ); }
+gen_unicode() { [ -f "$SRC/tools/make_unicode" ] || return 1
+  log "generate: tools/make_unicode (butuh akses internet untuk data Unicode)"; ( cd "$SRC" && perl ./tools/make_unicode ); }
+gen_configure() { log "autoreconf"; ( cd "$SRC" && autoreconf -f ); }
+
+# Kenali nama file yang hilang dari log, lalu jalankan generator yang sesuai. Return 0 kalau ada yang dicoba.
+heal_from_log() { # $1 = file log
+  local lg="$1" miss f tried=0
+  miss="$(grep -E -o -h \
+    -e "error: [^ :]+: No such file or directory" \
+    -e "fatal error: '?[^ ':]+'? file not found" \
+    -e "fatal error: [^ :]+: No such file or directory" \
+    -e "No rule to make target '[^']+'" \
+    -e "cannot open [^ ]+: No such file" "$lg" 2>/dev/null \
+    | sed -E "s/^(fatal )?error: //; s/: No such file or directory.*//; s/'? file not found//; s/^No rule to make target '//; s/'$//; s/^cannot open //; s/: No such file.*//; s/'//g" \
+    | sort -u)"
+  [ -n "$miss" ] || return 1
+  log "Self-heal: file hilang menurut log -> $(echo $miss | tr '\n' ' ')"
+  for f in $miss; do
+    case "$(basename "$f")" in
+      ntsyscalls.h|win32syscalls.h|syscall*.h) gen_syscalls && tried=1 ;;
+      request.h|server_protocol.h|trace.c|request_*.h) gen_requests && tried=1 ;;
+      vulkan*.h|*vulkan*thunks*|loader_thunks.*|vulkan_driver.h) gen_vulkan && tried=1 ;;
+      *.nls) gen_unicode && tried=1 ;;
+      configure|Makefile.in|aclocal.m4|configure.ac) gen_configure && tried=1 ;;
+    esac
+  done
+  if [ "$tried" = 0 ]; then   # nama tidak dikenal: coba semua generator yang ada, sekali
+    log "Self-heal: nama tidak dikenal, coba semua generator"
+    gen_syscalls && tried=1 || true; gen_requests && tried=1 || true; gen_vulkan && tried=1 || true
+  fi
+  [ "$tried" = 1 ]
+}
+
+# Jalankan perintah; kalau gagal karena file hilang, generate lalu ulangi (maks 3 percobaan).
+run_heal() {
+  local lg n rc; lg="$(mktemp)"
+  for n in 1 2 3; do
+    set +e; "$@" 2>&1 | tee "$lg"; rc=${PIPESTATUS[0]}; set -e
+    [ "$rc" = 0 ] && { rm -f "$lg"; return 0; }
+    if [ "$n" -lt 3 ] && heal_from_log "$lg"; then log "Ulangi (percobaan $((n+1))/3): $1 ..."; else break; fi
+  done
+  cp "$lg" "$WORK/last-failed.log" 2>/dev/null || true
+  die "Perintah gagal dan tidak bisa diperbaiki otomatis: $* (log: $WORK/last-failed.log)"
+}
+
+# Proaktif: generate dulu sebelum configure (kalau sudah ada, dilewati)
+if gen_missing dlls/ntdll/ntsyscalls.h dlls/win32u/win32syscalls.h; then
+  gen_syscalls || log "PERINGATAN: make_specfiles gagal/tidak ada, akan dicoba lewat self-heal"
+fi
+# Jaring pengaman: #include "..." lokal di ntdll/win32u/server yang filenya tidak ada (kemungkinan file generate lain)
+missing_inc=""
+while IFS= read -r f; do
+  d="$(dirname "$f")"; h="$(sed -n 's/^[[:space:]]*#[[:space:]]*include[[:space:]]*"\([^"]*\)".*/\1/p' "$f")"
+  for i in $h; do
+    [ -e "$d/$i" ] || [ -e "$SRC/include/$i" ] || [ -e "$SRC/$i" ] || missing_inc="$missing_inc\n  $f -> $i"
+  done
+done < <(find "$SRC/dlls/ntdll" "$SRC/dlls/win32u" "$SRC/server" -maxdepth 2 \( -name '*.c' -o -name '*.h' \) 2>/dev/null)
+[ -z "$missing_inc" ] || { log "PERINGATAN: include lokal tidak ditemukan (mungkin file generate lain):"; printf '%b\n' "$missing_inc" | sort -u | head -n 40; }
 [ -d "$SRC/dlls/winewayland.drv" ] || die "Source ini tidak punya dlls/winewayland.drv (Wine terlalu lama?)"
 log "Source: $(git -C "$SRC" log -1 --format='%h %s')"
 
@@ -48,10 +115,10 @@ if [ ! -f "$TOOLS/.done" ]; then
   log "Build wine-tools (host)"
   rm -rf "$TOOLS"; mkdir -p "$TOOLS"
   ( cd "$TOOLS"
-    env -u CC -u CXX -u CFLAGS -u LDFLAGS -u PKG_CONFIG_LIBDIR \
+    run_heal env -u CC -u CXX -u CFLAGS -u LDFLAGS -u PKG_CONFIG_LIBDIR \
       "$SRC/configure" --enable-win64 --disable-tests --without-mingw --without-x \
       --without-freetype --without-wayland --without-gstreamer
-    make -j"$JOBS" __tooldeps__ )
+    run_heal make -j"$JOBS" __tooldeps__ )
   touch "$TOOLS/.done"
 fi
 
@@ -71,7 +138,7 @@ if [ ! -f "$BLD/Makefile" ]; then
   log "Configure (arm64ec,aarch64,i386 + winewayland.drv)"
   rm -rf "$BLD"; mkdir -p "$BLD"
   ( cd "$BLD"
-    "$SRC/configure" \
+    run_heal "$SRC/configure" \
       --host="$TRIPLE" --prefix=/ \
       --with-wine-tools="$TOOLS" \
       --enable-archs=arm64ec,aarch64,i386 \
@@ -90,7 +157,7 @@ fi
 
 # ---------- Build & install ----------
 log "make -j$JOBS"
-make -C "$BLD" -j"$JOBS"
+run_heal make -C "$BLD" -j"$JOBS"
 rm -rf "$STAGE"; mkdir -p "$STAGE"
 make -C "$BLD" install DESTDIR="$STAGE"
 rm -rf "$STAGE/include" "$STAGE/share/man" "$STAGE/share/applications"
