@@ -53,6 +53,15 @@ gen_unicode() { [ -f "$SRC/tools/make_unicode" ] || return 1
   log "generate: tools/make_unicode (butuh akses internet untuk data Unicode)"; ( cd "$SRC" && perl ./tools/make_unicode ); }
 gen_configure() { log "autoreconf"; ( cd "$SRC" && autoreconf -f ); }
 
+diag_wayland() {
+  log "Diagnosa wayland (PKG_CONFIG=${PKG_CONFIG:-<kosong>}, PKG_CONFIG_LIBDIR=${PKG_CONFIG_LIBDIR:-<kosong>})"
+  local m; for m in wayland-client wayland-scanner wayland-protocols xkbcommon; do
+    pkg-config --exists --print-errors "$m" 2>&1 | head -n 3 || true
+    echo "  $m: $(pkg-config --modversion "$m" 2>/dev/null || echo TIDAK ADA)"
+  done
+  [ -f "$BLD/config.log" ] && grep -n -i -E 'wayland|xkbcommon|pkg-config' "$BLD/config.log" | tail -n 30 || true
+}
+
 # Kenali nama file yang hilang dari log, lalu jalankan generator yang sesuai. Return 0 kalau ada yang dicoba.
 heal_from_log() { # $1 = file log
   local lg="$1" miss f tried=0
@@ -64,6 +73,13 @@ heal_from_log() { # $1 = file log
     -e "cannot open [^ ]+: No such file" "$lg" 2>/dev/null \
     | sed -E "s/^(fatal )?error: //; s/: No such file or directory.*//; s/'? file not found//; s/^No rule to make target '//; s/'$//; s/^cannot open //; s/: No such file.*//; s/'//g" \
     | sort -u)"
+  # configure lintas-arsitektur: AC_CHECK_TOOL hanya mencari aarch64-linux-android-pkg-config. Kalau tidak ada,
+  # PKG_CONFIG kosong dan semua cek wayland/freetype/xkbcommon gagal ("development files not found").
+  if grep -q -E "development files not found|pkg-config.*not found" "$lg" 2>/dev/null && [ -z "${PKG_CONFIG:-}" ]; then
+    log "Self-heal: set PKG_CONFIG=pkg-config"; export PKG_CONFIG=pkg-config; tried=1
+  fi
+  if grep -q -i "wayland" "$lg" 2>/dev/null && grep -q "not found" "$lg" 2>/dev/null; then diag_wayland; fi
+  [ "$tried" = 1 ] && return 0
   [ -n "$miss" ] || return 1
   log "Self-heal: file hilang menurut log -> $(echo $miss | tr '\n' ' ')"
   for f in $miss; do
@@ -98,15 +114,20 @@ run_heal() {
 if gen_missing dlls/ntdll/ntsyscalls.h dlls/win32u/win32syscalls.h; then
   gen_syscalls || log "PERINGATAN: make_specfiles gagal/tidak ada, akan dicoba lewat self-heal"
 fi
-# Jaring pengaman: #include "..." lokal di ntdll/win32u/server yang filenya tidak ada (kemungkinan file generate lain)
-missing_inc=""
-while IFS= read -r f; do
-  d="$(dirname "$f")"; h="$(sed -n 's/^[[:space:]]*#[[:space:]]*include[[:space:]]*"\([^"]*\)".*/\1/p' "$f")"
-  for i in $h; do
-    [ -e "$d/$i" ] || [ -e "$SRC/include/$i" ] || [ -e "$SRC/$i" ] || missing_inc="$missing_inc\n  $f -> $i"
-  done
-done < <(find "$SRC/dlls/ntdll" "$SRC/dlls/win32u" "$SRC/server" -maxdepth 2 \( -name '*.c' -o -name '*.h' \) 2>/dev/null)
-[ -z "$missing_inc" ] || { log "PERINGATAN: include lokal tidak ditemukan (mungkin file generate lain):"; printf '%b\n' "$missing_inc" | sort -u | head -n 40; }
+# Jaring pengaman: #include "..." lokal di ntdll/win32u/server yang filenya tidak ada di mana pun di source
+# (kemungkinan file hasil generate lain). config.h dibuat configure dan folder tests dilewati.
+_idx="$(mktemp)"; find "$SRC/include" "$SRC/libs" "$SRC/dlls/ntdll" "$SRC/dlls/win32u" "$SRC/server" "$SRC/tools" -type f -printf '%f\n' 2>/dev/null | sort -u > "$_idx"
+missing_inc="$(
+  find "$SRC/dlls/ntdll" "$SRC/dlls/win32u" "$SRC/server" \( -path '*/tests' -prune \) -o -type f \( -name '*.c' -o -name '*.h' \) -print 2>/dev/null |
+  while IFS= read -r f; do
+    sed -n 's/^[[:space:]]*#[[:space:]]*include[[:space:]]*"\([^"]*\)".*/\1/p' "$f" | while IFS= read -r i; do
+      b="${i##*/}"; [ "$b" = config.h ] && continue
+      grep -qxF "$b" "$_idx" || echo "  ${f#$SRC/} -> $i"
+    done
+  done | sort -u | head -n 40
+)"
+rm -f "$_idx"
+[ -z "$missing_inc" ] || { log "PERINGATAN: include lokal tidak ditemukan (mungkin file generate lain):"; printf '%s\n' "$missing_inc"; }
 [ -d "$SRC/dlls/winewayland.drv" ] || die "Source ini tidak punya dlls/winewayland.drv (Wine terlalu lama?)"
 log "Source: $(git -C "$SRC" log -1 --format='%h %s')"
 
@@ -126,6 +147,8 @@ fi
 export PATH="$LLVM_MINGW/bin:$NDK_BIN:$PATH"
 export PKG_CONFIG_LIBDIR="$DEPS/lib/pkgconfig:$DEPS/share/pkgconfig${EXTRA_SYSROOT:+:$EXTRA_SYSROOT/lib/pkgconfig}"
 unset PKG_CONFIG_PATH
+command -v pkg-config >/dev/null || die "pkg-config host tidak ada (apt: pkg-config)"
+export PKG_CONFIG=pkg-config   # tanpa ini configure cross mencari aarch64-linux-android-pkg-config saja
 CCP=""; command -v ccache >/dev/null && CCP="ccache "
 CC_T="${CCP}$NDK_BIN/${TRIPLE}${SDK}-clang"
 INC="-I$DEPS/include${EXTRA_SYSROOT:+ -I$EXTRA_SYSROOT/include}"
@@ -143,7 +166,7 @@ if [ ! -f "$BLD/Makefile" ]; then
       --with-wine-tools="$TOOLS" \
       --enable-archs=arm64ec,aarch64,i386 \
       --disable-tests \
-      --with-wayland --with-xkbcommon --with-freetype \
+      --with-wayland --with-freetype \
       "${X_OPTS[@]}" \
       --without-oss --without-alsa --without-cups --without-sane --without-gphoto \
       --without-v4l2 --without-usb --without-krb5 --without-capi --without-pcap \
