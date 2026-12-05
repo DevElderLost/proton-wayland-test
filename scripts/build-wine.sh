@@ -258,36 +258,30 @@ MAKE_OPTS=(); [ "${MAKE_KEEP_GOING:-1}" = 1 ] && MAKE_OPTS+=(-k)
 run_heal make -C "$BLD" -j"$JOBS" "${MAKE_OPTS[@]}"
 rm -rf "$STAGE"; mkdir -p "$STAGE"
 make -C "$BLD" install DESTDIR="$STAGE"
-# configure fork ini mengisi bindir/libdir = <prefix>/arm64-v8a/{bin,lib} -> hasil install ada di
-# $STAGE/arm64-v8a/..., padahal package-wcp.sh (profile.json binPath=bin, libPath=lib) mengharapkan
-# $STAGE/bin & $STAGE/lib ("Stage kosong, jalankan scripts/build-wine.sh dulu"). Ratakan; hubungan
-# relatif bin/ -> ../lib/wine tetap sama, jadi Wine tetap menemukan dll-nya.
+# configure fork ini mengisi bindir/libdir = <prefix>/arm64-v8a/{bin,lib} dan datadir = <prefix>/share.
+# Jalur relatif yang dikompilasi ke ntdll.so (mis. data_dir = dll_dir + "../../../share/wine") dihitung dari
+# layout ASLI itu. Layout TIDAK boleh diratakan: kalau lib/ dipindah ke akar paket, Wine mencari nls/inf di
+# <opt>/share (satu tingkat terlalu tinggi) -> "err:environ:read_nls_file failed to load locale.nls".
+# Winlator memanggil <opt>/proton-x/bin/wine dan membaca lib/, jadi cukup beri symlink di akar paket.
+A="$STAGE"
 if [ -d "$STAGE/arm64-v8a" ]; then
-  log "Ratakan layout install: arm64-v8a/{bin,lib} -> {bin,lib}"
-  cp -a "$STAGE/arm64-v8a/." "$STAGE/" && rm -rf "$STAGE/arm64-v8a"
+  A="$STAGE/arm64-v8a"
+  log "Pertahankan arm64-v8a/{bin,lib}; tambah symlink bin, lib di akar paket"
+  ln -sfn arm64-v8a/bin "$STAGE/bin"
+  ln -sfn arm64-v8a/lib "$STAGE/lib"
 fi
-# Fork ini menaruh loader di lib/wine/aarch64-unix/, padahal Winlator memanggil <opt>/bin/wine
-# (dan symlink bin/winecfg, bin/wineboot, dst. menunjuk ke "wine"). Tanpa bin/wine hasilnya
-# error=2 (ENOENT) dan Winlator loading tanpa akhir. Salin (bukan symlink) supaya Wine
-# menghitung folder dll dari lokasi bin/, seperti Proton asli.
+# Loader fork ini ada di lib/wine/aarch64-unix/ (bersebelahan dengan ntdll.so). bin/wine harus SYMLINK ke sana
+# supaya /proc/self/exe menunjuk ke folder itu; salinan di bin/ akan mencari bin/ntdll.so dan gagal.
 for f in wine wine-preloader; do
-  if [ ! -e "$STAGE/bin/$f" ] && [ -f "$STAGE/lib/wine/aarch64-unix/$f" ]; then
-    log "Salin loader $f -> bin/"
-    cp -f "$STAGE/lib/wine/aarch64-unix/$f" "$STAGE/bin/$f"
+  if [ ! -e "$A/bin/$f" ] && [ -f "$A/lib/wine/aarch64-unix/$f" ]; then
+    log "Symlink bin/$f -> ../lib/wine/aarch64-unix/$f"
+    ln -s "../lib/wine/aarch64-unix/$f" "$A/bin/$f"
   fi
-  [ -f "$STAGE/bin/$f" ] && chmod 755 "$STAGE/bin/$f"
 done
-[ -f "$STAGE/bin/wine" ] || die "bin/wine tidak ada di stage (loader tidak ditemukan di bin/ maupun lib/wine/aarch64-unix)"
-# Loader fork ini dikompilasi mencari ntdll.so di direktorinya sendiri: tanpa ini Winlator mencetak
-# "wine: could not load ntdll.so: ... /bin/ntdll.so not found" lalu Wine langsung berhenti.
-# Pakai symlink relatif (bukan salinan): ntdll.so menghitung dll_dir lewat realpath() dirinya,
-# jadi lokasi aslinya (lib/wine/aarch64-unix) tetap dipakai.
-if [ ! -e "$STAGE/bin/ntdll.so" ] && [ -f "$STAGE/lib/wine/aarch64-unix/ntdll.so" ]; then
-  log "Symlink bin/ntdll.so -> ../lib/wine/aarch64-unix/ntdll.so"
-  ln -s ../lib/wine/aarch64-unix/ntdll.so "$STAGE/bin/ntdll.so"
-fi
-[ -e "$STAGE/bin/ntdll.so" ] || die "bin/ntdll.so tidak ada dan lib/wine/aarch64-unix/ntdll.so tidak ditemukan"
-BROKEN="$(find "$STAGE/bin" -xtype l 2>/dev/null)"
+[ -f "$A/lib/wine/aarch64-unix/wine" ] || die "loader lib/wine/aarch64-unix/wine tidak ada di stage"
+[ -f "$A/lib/wine/aarch64-unix/ntdll.so" ] || die "lib/wine/aarch64-unix/ntdll.so tidak ada di stage"
+[ -d "$STAGE/share/wine/nls" ] || die "share/wine/nls tidak ada di stage (Wine butuh locale.nls)"
+BROKEN="$(find "$A/bin" -xtype l 2>/dev/null)"
 [ -z "$BROKEN" ] || die "Symlink putus di bin/: $(echo "$BROKEN" | tr '\n' ' ')"
 [ -d "$STAGE/bin" ] || die "Hasil install tidak punya bin/ (isi stage: $(ls -A "$STAGE" | tr '\n' ' '))"
 [ -d "$STAGE/lib/wine" ] || die "Hasil install tidak punya lib/wine (isi stage: $(ls -A "$STAGE" | tr '\n' ' '))"
@@ -296,5 +290,5 @@ rm -rf "$STAGE/include" "$STAGE/share/man" "$STAGE/share/applications"
 find "$STAGE" -name 'winewayland*' | sort
 find "$STAGE" -name 'winewayland.drv' | grep -q . || die "winewayland.drv tidak ditemukan di hasil install"
 log "Strip sisi unix"
-find "$STAGE/bin" "$STAGE/lib/wine/aarch64-unix" -type f -exec "$NDK_BIN/llvm-strip" --strip-unneeded {} + 2>/dev/null || true
+find "$A/bin" "$A/lib/wine/aarch64-unix" -type f -exec "$NDK_BIN/llvm-strip" --strip-unneeded {} + 2>/dev/null || true
 log "Wine selesai -> $STAGE"
