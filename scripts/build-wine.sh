@@ -30,8 +30,10 @@ if [ ! -x "$SRC/configure" ]; then
 fi
 # File hasil generate yang biasanya ikut ter-commit di Wine upstream, tapi tidak ada di fork ini
 gen_missing() { local f; for f in "$@"; do [ -e "$SRC/$f" ] || return 0; done; return 1; }
-if gen_missing server/request.h server/trace.c include/wine/server_protocol.h; then
-  log "generate: tools/make_requests"
+# SELALU jalankan (idempotent, ~detik): fork Proton meng-commit server_protocol.h / request_trace.h / request_handlers.h
+# yang bisa BASI terhadap server/protocol.def (mis. fsync_*, directory_file_entry) -> error "incomplete type" di ntdll/unix.
+if [ -f "$SRC/tools/make_requests" ]; then
+  log "generate: tools/make_requests (selalu, supaya header protokol sinkron dengan protocol.def)"
   ( cd "$SRC" && perl ./tools/make_requests ) || die "make_requests gagal"
 fi
 if gen_missing include/wine/vulkan.h include/wine/vulkan_driver.h; then
@@ -128,13 +130,15 @@ run_heal() {
     if [ "$n" -lt 3 ] && heal_from_log "$lg"; then log "Ulangi (percobaan $((n+1))/3): $1 ..."; else break; fi
   done
   cp "$lg" "$WORK/last-failed.log" 2>/dev/null || true
+  { printf '\n\033[1;33m===== RINGKASAN ERROR (unik, dari %s) =====\033[0m\n' "$1"
+    grep -E ' error: |fatal error|undefined reference|undefined symbol|Error [0-9]+$|unable to ' "$lg" 2>/dev/null \
+      | sed -E 's#^[0-9T:.Z-]+ ##; s#/[^ ]*/wine-src/##g; s#/[^ ]*/wine-build/##g' | sort -u | head -n 80 || true
+    printf '===== AKHIR RINGKASAN =====\n'; } >&2
   die "Perintah gagal dan tidak bisa diperbaiki otomatis: $* (log: $WORK/last-failed.log)"
 }
 
 # Proaktif: generate dulu sebelum configure (kalau sudah ada, dilewati)
-if gen_missing dlls/ntdll/ntsyscalls.h dlls/win32u/win32syscalls.h; then
-  gen_syscalls || log "PERINGATAN: make_specfiles gagal/tidak ada, akan dicoba lewat self-heal"
-fi
+gen_syscalls || log "PERINGATAN: make_specfiles gagal/tidak ada, akan dicoba lewat self-heal"
 # Jaring pengaman: #include "..." lokal di ntdll/win32u/server yang filenya tidak ada di mana pun di source
 # (kemungkinan file hasil generate lain). config.h dibuat configure dan folder tests dilewati.
 _idx="$(mktemp)"; find "$SRC/include" "$SRC/libs" "$SRC/dlls/ntdll" "$SRC/dlls/win32u" "$SRC/server" "$SRC/tools" -type f -printf '%f\n' 2>/dev/null | sort -u > "$_idx"
@@ -210,7 +214,9 @@ fi
 
 # ---------- Build & install ----------
 log "make -j$JOBS"
-run_heal make -C "$BLD" -j"$JOBS"
+# -k (default): lanjutkan target lain walau ada yang gagal -> satu run CI menampilkan SEMUA error compile sekaligus
+MAKE_OPTS=(); [ "${MAKE_KEEP_GOING:-1}" = 1 ] && MAKE_OPTS+=(-k)
+run_heal make -C "$BLD" -j"$JOBS" "${MAKE_OPTS[@]}"
 rm -rf "$STAGE"; mkdir -p "$STAGE"
 make -C "$BLD" install DESTDIR="$STAGE"
 rm -rf "$STAGE/include" "$STAGE/share/man" "$STAGE/share/applications"
