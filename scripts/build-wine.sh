@@ -36,12 +36,18 @@ done
 # winex11.so gagal link: "undefined symbol: glx_renderer" (dirujuk window.c, didefinisikan opengl.c
 # hanya jika libGL ada; di bionic tidak ada). Tambahkan stub weak sebagai source winex11.drv (idempoten).
 X11DIR="$SRC/dlls/winex11.drv"
-if [ -f "$X11DIR/Makefile.in" ] && ! grep -q 'glx_renderer_stub.c' "$X11DIR/Makefile.in"; then
-  cp "$ROOT/scripts/compat/glx_renderer_stub.c" "$X11DIR/glx_renderer_stub.c"
-  awk '{ print } /^SOURCES[ \t]*=[ \t]*\\$/ && !d { print "\tglx_renderer_stub.c \\"; d=1 }' "$X11DIR/Makefile.in" > "$X11DIR/Makefile.in.new" && mv "$X11DIR/Makefile.in.new" "$X11DIR/Makefile.in"
-  grep -q 'glx_renderer_stub.c' "$X11DIR/Makefile.in" || die "gagal menambah glx_renderer_stub.c ke winex11.drv/Makefile.in"
-  log "Stub glx_renderer ditambahkan ke winex11.drv"
-  [ -f "$BLD/Makefile" ] && rm -f "$BLD/Makefile"   # paksa configure ulang agar Makefile.in terbaca
+if [ -f "$X11DIR/Makefile.in" ]; then
+  if ! grep -q 'glx_renderer_stub.c' "$X11DIR/Makefile.in"; then
+    awk '{ print } /^SOURCES[ \t]*=[ \t]*\\$/ && !d { print "\tglx_renderer_stub.c \\"; d=1 }' "$X11DIR/Makefile.in" > "$X11DIR/Makefile.in.new" && mv "$X11DIR/Makefile.in.new" "$X11DIR/Makefile.in"
+    grep -q 'glx_renderer_stub.c' "$X11DIR/Makefile.in" || die "gagal menambah glx_renderer_stub.c ke winex11.drv/Makefile.in"
+    rm -f "$BLD/Makefile"   # paksa configure ulang agar Makefile.in terbaca
+  fi
+  # selalu sinkronkan stub (pragma makedep unix harus ada; jika berubah, configure ulang)
+  if ! cmp -s "$ROOT/scripts/compat/glx_renderer_stub.c" "$X11DIR/glx_renderer_stub.c"; then
+    cp "$ROOT/scripts/compat/glx_renderer_stub.c" "$X11DIR/glx_renderer_stub.c"
+    rm -f "$BLD/Makefile"
+    log "Stub glx_renderer disinkronkan ke winex11.drv"
+  fi
 fi
 # Fork Proton biasanya tidak menyertakan `configure` hasil generate -> buat dengan autoreconf
 if [ ! -x "$SRC/configure" ]; then
