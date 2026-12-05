@@ -55,7 +55,7 @@ gen_configure() { log "autoreconf"; ( cd "$SRC" && autoreconf -f ); }
 
 diag_wayland() {
   log "Diagnosa wayland (PKG_CONFIG=${PKG_CONFIG:-<kosong>}, PKG_CONFIG_LIBDIR=${PKG_CONFIG_LIBDIR:-<kosong>})"
-  local m; for m in wayland-client wayland-scanner wayland-protocols xkbcommon; do
+  local m; for m in wayland-client wayland-scanner wayland-protocols xkbcommon xkbregistry; do
     pkg-config --exists --print-errors "$m" 2>&1 | head -n 3 || true
     echo "  $m: $(pkg-config --modversion "$m" 2>/dev/null || echo TIDAK ADA)"
   done
@@ -94,23 +94,6 @@ heal_from_log() { # $1 = file log
     log "Self-heal: set PKG_CONFIG=pkg-config"; export PKG_CONFIG=pkg-config; tried=1
   fi
   if grep -q -i "wayland" "$lg" 2>/dev/null && grep -q "not found" "$lg" 2>/dev/null; then diag_wayland; fi
-  # Semua cek wayland lolos tapi configure tetap error: kondisi notice di fork ini mensyaratkan sesuatu yang tidak
-  # terlihat di log. Cetak kondisinya, lalu turunkan error itu jadi peringatan (sekali). Apakah winewayland.drv
-  # benar-benar terkonfigurasi tetap dicek lewat Makefile di bawah, jadi tidak ada hasil palsu.
-  if grep -q "Wayland development files not found" "$lg" 2>/dev/null && [ -f "$SRC/configure" ] &&
-     ! grep -q "diturunkan oleh self-heal" "$SRC/configure"; then
-    diag_configure_error "Wayland development files not found"
-    python3 - "$SRC/configure" <<'PY'
-import re, sys
-p = sys.argv[1]; s = open(p, errors='surrogateescape').read()
-pat = re.compile(r'as_fn_error \$\? "Wayland development files not found[^"]*" "\$LINENO" 5')
-s2, n = pat.subn(lambda m: 'printf "%s\\n" "configure: WARNING: error wayland diturunkan oleh self-heal" >&2', s)
-if n: open(p, 'w', errors='surrogateescape').write(s2)
-PY
-    if grep -q "diturunkan oleh self-heal" "$SRC/configure"; then
-      log "Self-heal: error wayland di configure diturunkan jadi peringatan"; tried=1
-    fi
-  fi
   [ "$tried" = 1 ] && return 0
   [ -n "$miss" ] || return 1
   log "Self-heal: file hilang menurut log -> $(echo $miss | tr '\n' ' ')"
@@ -188,6 +171,12 @@ LIB="-L$DEPS/lib${EXTRA_SYSROOT:+ -L$EXTRA_SYSROOT/lib}"
 
 X_OPTS=(--without-x)
 [ "$ENABLE_X11" = "1" ] && X_OPTS=(--with-x --x-includes="$DEPS/include" --x-libraries="$DEPS/lib")
+
+# Preflight: syarat winewayland.drv di configure.ac fork ini = wayland-client + wayland-scanner + xkbcommon
+# + xkbregistry + linux/input.h. Gagal di sini (detik) lebih baik daripada gagal setelah ~3 menit configure.
+for m in wayland-client xkbcommon xkbregistry; do
+  pkg-config --exists "$m" || die "$m.pc tidak ada di $DEPS (hapus cache deps-prefix lalu jalankan scripts/build-deps.sh)"
+done
 
 if [ ! -f "$BLD/Makefile" ]; then
   log "Configure (arm64ec,aarch64,i386 + winewayland.drv)"

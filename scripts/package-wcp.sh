@@ -10,10 +10,11 @@ STAGE="$WORK/stage"
 NAME="${WCP_NAME:-proton-${PROTON_VERSION}-arm64ec}"
 mkdir -p "$OUT" "$STAGE/lib" "$STAGE/share"
 
-log "Sertakan pustaka native (wayland/xkbcommon/ffi/freetype${BUNDLE_X11_LIBS:+ + X11})"
+log "Sertakan pustaka native (wayland/xkbcommon/xkbregistry/xml2/ffi/freetype${BUNDLE_X11_LIBS:+ + X11})"
 bundle() { local f; for f in "$@"; do [ -e "$f" ] && cp -L "$f" "$STAGE/lib/$(basename "$f")"; done; return 0; }
 bundle "$DEPS"/lib/libwayland-client.so.0 "$DEPS"/lib/libwayland-cursor.so.0 \
-       "$DEPS"/lib/libxkbcommon.so.0 "$DEPS"/lib/libffi.so.8 "$DEPS"/lib/libfreetype.so.6
+       "$DEPS"/lib/libxkbcommon.so.0 "$DEPS"/lib/libxkbregistry.so.0 "$DEPS"/lib/libxml2.so.2 \
+       "$DEPS"/lib/libffi.so.8 "$DEPS"/lib/libfreetype.so.6
 if [ "$ENABLE_X11" = "1" ] && [ "$BUNDLE_X11_LIBS" = "1" ]; then
   shopt -s nullglob
   bundle "$DEPS"/lib/libX*.so.[0-9] "$DEPS"/lib/libxcb*.so.[0-9] "$DEPS"/lib/libxcb*.so.[0-9][0-9]

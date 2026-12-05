@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Cross-compile pustaka native untuk Android bionic aarch64 ke $DEPS:
-#   libffi, wayland (client/cursor), libxkbcommon  -> untuk winewayland.drv
+#   libffi, wayland (client/cursor), libxml2, libxkbcommon (+ libxkbregistry) -> untuk winewayland.drv
 #   freetype                                       -> font Wine
 #   xorgproto, xcb, libX11 & ekstensi              -> untuk winex11.drv (ENABLE_X11=1)
 source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
@@ -89,9 +89,17 @@ WL_VER="$(env -u PKG_CONFIG_LIBDIR pkg-config --modversion wayland-scanner)"
 [ -n "$WL_VER" ] || die "wayland-scanner.pc host tidak ditemukan (apt: libwayland-dev)"
 mes wayland "https://gitlab.freedesktop.org/wayland/wayland/-/releases/$WL_VER/downloads/wayland-$WL_VER.tar.xz" \
   -Dscanner=false -Dlibraries=true -Ddocumentation=false -Dtests=false -Ddtd_validation=false
+# winewayland.drv di fork Proton ini WAJIB libxkbregistry (configure.ac: -z "$XKBREGISTRY_LIBS" -> error
+# "Wayland development files not found"). libxkbregistry butuh libxml2.
+ac libxml2 https://download.gnome.org/sources/libxml2/2.12/libxml2-2.12.9.tar.xz \
+  --without-python --without-iconv --without-icu --without-zlib --without-lzma \
+  --without-http --without-ftp --without-readline --without-history --without-modules --with-pic
+# cache lama (dibangun dengan xkbregistry=false) dianggap usang -> bangun ulang libxkbcommon
+[ -e "$DEPS/lib/libxkbregistry.so" ] || rm -f "$STAMP/libxkbcommon"
 mes libxkbcommon https://xkbcommon.org/download/libxkbcommon-1.7.0.tar.xz \
   -Denable-x11=false -Denable-wayland=false -Denable-docs=false -Denable-tools=false \
-  -Denable-xkbregistry=false -Denable-bash-completion=false -Dxkb-config-root=/usr/share/X11/xkb
+  -Denable-xkbregistry=true -Denable-bash-completion=false -Dxkb-config-root=/usr/share/X11/xkb
+[ -e "$DEPS/lib/libxkbregistry.so" ] || die "libxkbregistry.so tidak terbentuk (cek libxml2 / -Denable-xkbregistry)"
 
 # wayland-scanner memakai binary host; sediakan .pc agar configure Wine menemukannya
 WS_VER="$(wayland-scanner --version 2>&1 | awk '{print $2}')"
