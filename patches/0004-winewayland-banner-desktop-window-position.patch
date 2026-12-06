@@ -1,0 +1,244 @@
+diff --git a/dlls/winewayland.drv/Makefile.in b/dlls/winewayland.drv/Makefile.in
+index 10915b1..3c7d5c5 100644
+--- a/dlls/winewayland.drv/Makefile.in
++++ b/dlls/winewayland.drv/Makefile.in
+@@ -5,6 +5,7 @@ UNIX_LIBS = -lwin32u $(WAYLAND_CLIENT_LIBS) $(WAYLAND_EGL_LIBS) $(XKBCOMMON_LIBS
+ IMPORTS = user32 win32u
+ 
+ SOURCES = \
++	banner-desktop-v1.xml \
+ 	cursor-shape-v1.xml \
+ 	display.c \
+ 	dllmain.c \
+diff --git a/dlls/winewayland.drv/banner-desktop-v1.xml b/dlls/winewayland.drv/banner-desktop-v1.xml
+new file mode 100644
+index 0000000..7c62b2a
+--- /dev/null
++++ b/dlls/winewayland.drv/banner-desktop-v1.xml
+@@ -0,0 +1,65 @@
++<?xml version="1.0" encoding="UTF-8"?>
++<protocol name="banner_desktop_v1">
++  <copyright>
++    Copyright 2026 The412Banner
++
++    Permission is hereby granted, free of charge, to any person obtaining a
++    copy of this software and associated documentation files (the "Software"),
++    to deal in the Software without restriction, including without limitation
++    the rights to use, copy, modify, merge, publish, distribute, sublicense,
++    and/or sell copies of the Software, and to permit persons to whom the
++    Software is furnished to do so, subject to the following conditions:
++
++    The above copyright notice and this permission notice (including the next
++    paragraph) shall be included in all copies or substantial portions of the
++    Software.
++
++    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
++    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
++    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.  IN NO EVENT SHALL
++    THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
++    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
++    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
++    DEALINGS IN THE SOFTWARE.
++  </copyright>
++
++  <interface name="banner_desktop_v1" version="1">
++    <description summary="Windows virtual desktop layout">
++      Each Wine process is a separate Wayland client, so a Windows virtual
++      desktop can't be built from subsurfaces. Instead the process that owns
++      the desktop window marks one surface as the desktop, and every process
++      reports where its top-level windows sit on that desktop and the global
++      window stacking order. The compositor draws the desktop at the bottom,
++      the windows at the reported positions, and sends pointer and keyboard
++      input to the desktop surface; Wine routes it to the right window.
++    </description>
++
++    <request name="destroy" type="destructor"/>
++
++    <request name="set_desktop">
++      <description summary="mark a surface as the virtual desktop">
++        The surface is drawn at the origin, below every window, and sets the
++        size of the desktop.
++      </description>
++      <arg name="surface" type="object" interface="wl_surface"/>
++    </request>
++
++    <request name="set_window">
++      <description summary="place a top-level window on the desktop">
++        Position of the top-left corner of the surface in desktop
++        coordinates, and the window handle used by set_zorder.
++      </description>
++      <arg name="surface" type="object" interface="wl_surface"/>
++      <arg name="hwnd" type="uint"/>
++      <arg name="x" type="int"/>
++      <arg name="y" type="int"/>
++    </request>
++
++    <request name="set_zorder">
++      <description summary="report the desktop's window stacking order">
++        Visible top-level window handles as 32-bit values, topmost first.
++      </description>
++      <arg name="hwnds" type="array"/>
++    </request>
++  </interface>
++</protocol>
+diff --git a/dlls/winewayland.drv/wayland.c b/dlls/winewayland.drv/wayland.c
+index acc340d..05adf29 100644
+--- a/dlls/winewayland.drv/wayland.c
++++ b/dlls/winewayland.drv/wayland.c
+@@ -194,6 +194,11 @@ static void registry_handle_global(void *data, struct wl_registry *registry,
+         process_wayland.xdg_toplevel_icon_manager_v1 =
+             wl_registry_bind(registry, id, &xdg_toplevel_icon_manager_v1_interface, 1);
+     }
++    else if (strcmp(interface, "banner_desktop_v1") == 0)
++    {
++        process_wayland.banner_desktop_v1 =
++            wl_registry_bind(registry, id, &banner_desktop_v1_interface, 1);
++    }
+     else if (strcmp(interface, "wp_cursor_shape_manager_v1") == 0)
+     {
+         process_wayland.wp_cursor_shape_manager_v1 =
+diff --git a/dlls/winewayland.drv/waylanddrv.h b/dlls/winewayland.drv/waylanddrv.h
+index 9452d23..6d0b35d 100644
+--- a/dlls/winewayland.drv/waylanddrv.h
++++ b/dlls/winewayland.drv/waylanddrv.h
+@@ -29,6 +29,7 @@
+ #include <wayland-client.h>
+ #include <xkbcommon/xkbcommon.h>
+ #include <xkbcommon/xkbregistry.h>
++#include "banner-desktop-v1-client-protocol.h"
+ #include "cursor-shape-v1-client-protocol.h"
+ #include "pointer-constraints-unstable-v1-client-protocol.h"
+ #include "relative-pointer-unstable-v1-client-protocol.h"
+@@ -178,6 +179,8 @@ struct wayland
+     struct wl_data_device_manager *wl_data_device_manager;
+     struct xdg_toplevel_icon_manager_v1 *xdg_toplevel_icon_manager_v1;
+     struct wp_cursor_shape_manager_v1 *wp_cursor_shape_manager_v1;
++    /* Optional (DroidDeck/Winlator compositor): where each toplevel sits on the Windows desktop. */
++    struct banner_desktop_v1 *banner_desktop_v1;
+     struct wayland_seat seat;
+     struct wayland_keyboard keyboard;
+     struct wayland_pointer pointer;
+@@ -372,6 +375,9 @@ struct wayland_win_data
+     BOOL is_fullscreen;
+     BOOL managed;
+     BOOL layered_attribs_set;
++    /* last position sent with banner_desktop_v1.set_window, and for which wl_surface */
++    struct wl_surface *desktop_reported_surface;
++    int desktop_reported_x, desktop_reported_y;
+ };
+ 
+ struct wayland_win_data *wayland_win_data_get(HWND hwnd);
+diff --git a/dlls/winewayland.drv/window.c b/dlls/winewayland.drv/window.c
+index 07e0858..679fd9d 100644
+--- a/dlls/winewayland.drv/window.c
++++ b/dlls/winewayland.drv/window.c
+@@ -26,6 +26,7 @@
+ 
+ #include <assert.h>
+ #include <stdlib.h>
++#include <string.h>
+ 
+ #include "ntstatus.h"
+ #define WIN32_NO_STATUS
+@@ -295,6 +296,35 @@ static void wayland_surface_update_state_toplevel(struct wayland_surface *surfac
+     }
+ }
+ 
++/***********************************************************************
++ *           wayland_win_data_report_position
++ *
++ * Tell the compositor where this toplevel sits on the Windows desktop (banner_desktop_v1).
++ * xdg_toplevel has no position, so without this the compositor places every window itself
++ * (centered): the taskbar ended up under the first program window and menus opened in the
++ * wrong place. A no-op when the compositor doesn't have the protocol. Needs the win_data lock.
++ */
++static void wayland_win_data_report_position(struct wayland_win_data *data)
++{
++    struct wayland_surface *surface = data->wayland_surface;
++    int x, y;
++
++    if (!process_wayland.banner_desktop_v1 || !surface || !surface->wl_surface) return;
++    if (surface->role != WAYLAND_SURFACE_ROLE_TOPLEVEL || !surface->xdg_toplevel) return;
++
++    wayland_surface_coords_from_window(surface, data->rects.window.left, data->rects.window.top, &x, &y);
++    if (data->desktop_reported_surface == surface->wl_surface &&
++        data->desktop_reported_x == x && data->desktop_reported_y == y)
++        return;
++
++    TRACE("hwnd=%p position %d,%d\n", data->hwnd, x, y);
++    banner_desktop_v1_set_window(process_wayland.banner_desktop_v1, surface->wl_surface,
++                                 HandleToULong(data->hwnd), x, y);
++    data->desktop_reported_surface = surface->wl_surface;
++    data->desktop_reported_x = x;
++    data->desktop_reported_y = y;
++}
++
+ static void wayland_win_data_update_wayland_state(struct wayland_win_data *data)
+ {
+     struct wayland_surface *surface = data->wayland_surface;
+@@ -369,6 +399,50 @@ static inline HWND get_active_window(void)
+     return NtUserGetGUIThreadInfo(GetCurrentThreadId(), &info) ? info.hwndActive : 0;
+ }
+ 
++/***********************************************************************
++ *           wayland_report_zorder
++ *
++ * Report the stacking order of the visible toplevel windows (topmost first) with
++ * banner_desktop_v1.set_zorder, so the compositor draws overlapping windows in Wine's order
++ * (the topmost taskbar stays above the programs). Must be called without the win_data lock.
++ */
++static void wayland_report_zorder(void)
++{
++    static pthread_mutex_t zorder_mutex = PTHREAD_MUTEX_INITIALIZER;
++    static uint32_t last[256];
++    static unsigned int last_count = ~0u;
++    uint32_t cur[256];
++    unsigned int count = 0, i;
++    struct wl_array array;
++    HWND *list;
++
++    if (!process_wayland.banner_desktop_v1) return;
++    if (!(list = build_hwnd_list())) return;
++    for (i = 0; list[i] != HWND_BOTTOM && count < ARRAY_SIZE(cur); i++)
++    {
++        if (!NtUserIsWindowVisible(list[i])) continue;
++        cur[count++] = HandleToULong(list[i]);
++    }
++    free(list);
++
++    pthread_mutex_lock(&zorder_mutex);
++    if (count != last_count || memcmp(cur, last, count * sizeof(*cur)))
++    {
++        wl_array_init(&array);
++        if (!count || wl_array_add(&array, count * sizeof(*cur)))
++        {
++            if (count) memcpy(array.data, cur, count * sizeof(*cur));
++            TRACE("%u windows\n", count);
++            banner_desktop_v1_set_zorder(process_wayland.banner_desktop_v1, &array);
++            wl_display_flush(process_wayland.wl_display);
++            memcpy(last, cur, count * sizeof(*cur));
++            last_count = count;
++        }
++        wl_array_release(&array);
++    }
++    pthread_mutex_unlock(&zorder_mutex);
++}
++
+ /***********************************************************************
+  *		is_window_managed
+  *
+@@ -479,9 +553,14 @@ void WAYLAND_WindowPosChanged(HWND hwnd, HWND insert_after, HWND owner_hint, UIN
+     else if (wayland_win_data_create_wayland_surface(data, toplevel_surface))
+     {
+         wayland_win_data_update_wayland_state(data);
++        wayland_win_data_report_position(data);
+     }
+ 
+     wayland_win_data_release(data);
++
++    /* The stacking order is only reported when it may have changed (not under the win_data lock). */
++    if (!(swp_flags & SWP_NOZORDER) || (swp_flags & (SWP_SHOWWINDOW | SWP_HIDEWINDOW)))
++        wayland_report_zorder();
+ }
+ 
+ static void wayland_configure_window(HWND hwnd)
