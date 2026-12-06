@@ -61,7 +61,10 @@ if [ -f "$WL_SO" ]; then
   # kosong (mis. salinan libxkbcommon.so.0 yang diganti nama menjadi libxkbcommon.so) -> dlopen ditolak walau
   # berkasnya ada. Di glibc cek ini tidak ada, jadi hanya terlihat di Android. Samakan SONAME dengan verneed.
   soname_of() { "$READELF" -d "$1" 2>/dev/null | sed -n 's/.*(SONAME).*\[\(.*\)\].*/\1/p' | head -n 1; }
-  verneed_of() { "$READELF" -V "$1" 2>/dev/null | sed -n 's/.*Version: *[0-9][0-9]* *File: *\([^ ]*\).*/\1/p'; }
+  verneed_of() { # kosong bila DT_VERNEED sudah dibuang dari .dynamic (pemuat bionic mengabaikan section-nya)
+    "$READELF" -d "$1" 2>/dev/null | grep -q '(VERNEED)' || return 0
+    "$READELF" -V "$1" 2>/dev/null | sed -n 's/.*Version: *[0-9][0-9]* *File: *\([^ ]*\).*/\1/p'
+  }
   lib_stem() { local s="${1##*/}"; echo "${s%%.so*}"; }
   fix_soname() { # $1 = berkas pemakai (winewayland.so atau pustaka bundel)
     local f=$1 n v want have lib
@@ -82,6 +85,49 @@ if [ -f "$WL_SO" ]; then
     done
   }
   for f in "$WL_SO" "${BUNDLED[@]}"; do fix_soname "$f"; done
+
+  # Lapis kedua, tidak bergantung pada SONAME: buang DT_VERSYM/DT_VERNEED/DT_VERNEEDNUM dari winewayland.so DAN
+  # semua pustaka bundelnya. Pemuat bionic mencocokkan nama file di verneed dengan DT_SONAME pustaka yang MEMANG
+  # termuat; LD_LIBRARY_PATH Winlator mencari imagefs/usr/lib dan /system/lib64 LEBIH DULU daripada RUNPATH, jadi
+  # libxkbcommon.so/libxml2.so milik imagefs (SONAME lain) bisa menggantikan salinan bundel walau SONAME bundel
+  # sudah benar -> 'cannot find "libxkbcommon.so" from verneed[0]' -> winewayland.drv mati -> Wine tanpa driver.
+  # Pustaka-pustaka ini tiap simbolnya hanya punya satu versi, jadi lookup tanpa versi tetap benar.
+  python3 - "$WL_SO" "${BUNDLED[@]}" <<'PYEOF'
+import struct, sys
+DROP = {0x6ffffff0, 0x6ffffffe, 0x6fffffff}  # DT_VERSYM, DT_VERNEED, DT_VERNEEDNUM
+for path in sys.argv[1:]:
+    data = bytearray(open(path, "rb").read())
+    if data[:4] != b"\x7fELF" or data[4] != 2 or data[5] != 1:
+        sys.exit("bukan ELF64 little-endian: " + path)
+    e_phoff, = struct.unpack_from("<Q", data, 0x20)
+    e_phentsize, e_phnum = struct.unpack_from("<HH", data, 0x36)
+    dyn = None
+    for i in range(e_phnum):
+        off = e_phoff + i * e_phentsize
+        p_type, = struct.unpack_from("<I", data, off)
+        if p_type == 2:  # PT_DYNAMIC
+            p_offset, = struct.unpack_from("<Q", data, off + 8)
+            p_filesz, = struct.unpack_from("<Q", data, off + 32)
+            dyn = (p_offset, p_filesz)
+            break
+    if dyn is None:
+        sys.exit("PT_DYNAMIC tidak ada: " + path)
+    start, size = dyn
+    entries = []
+    for o in range(start, start + size, 16):
+        tag, val = struct.unpack_from("<qQ", data, o)
+        entries.append((tag, val))
+        if tag == 0:
+            break
+    kept = [e for e in entries if e[0] not in DROP]
+    dropped = len(entries) - len(kept)
+    if dropped:
+        kept += [(0, 0)] * (size // 16 - len(kept))
+        for i, (tag, val) in enumerate(kept):
+            struct.pack_into("<qQ", data, start + i * 16, tag, val)
+        open(path, "wb").write(data)
+    print("%s: %d entri versioning dibuang dari .dynamic" % (path.rsplit("/", 1)[-1], dropped))
+PYEOF
   # Verifikasi akhir meniru pemuat Android: tiap NEEDED non-sistem milik winewayland.so dan pustaka bundel harus
   # ditemukan lewat RUNPATH ($ORIGIN) masing-masing. Tanpa ini paket bisa lolos build tetapi di Winlator
   # dlopen gagal ("cannot find libxkbcommon.so") -> Wine tanpa driver display -> crash.
