@@ -1,0 +1,18 @@
+diff --git a/programs/explorer/systray.c b/programs/explorer/systray.c
+index 02fe507..b108a58 100644
+--- a/programs/explorer/systray.c
++++ b/programs/explorer/systray.c
+@@ -1196,6 +1196,13 @@ void handle_parent_notify( HWND hwnd, WPARAM wp )
+         remove_taskbar_button( hwnd );
+         cleanup_systray_window( hwnd );
+         break;
++    case WM_NCPAINT:
++        /* DefWindowProc posts this after every non-client repaint of a top-level window. It changes
++         * neither the window list nor its visibility, so there is nothing to sync, and syncing here
++         * made explorer repaint the program's windows, which repainted their frame, which posted this
++         * again: an endless repaint loop (visible as flicker, with WM_ERASEBKGND "not supported yet"
++         * for the other process's windows) and the taskbar buttons were never left in peace. */
++        return;
+     }
+     sync_taskbar_buttons();
+ }
