@@ -17,9 +17,17 @@ if [ ! -d "$SRC/.git" ]; then
     git clone --depth 1 "$SOURCE_REPO" "$SRC"
   fi
   git -C "$SRC" submodule update --init --recursive --depth 1 || true
-  for p in "$ROOT"/patches/*.patch; do
+  # Set patch dipilih per versi source: patch Proton 11 tidak cocok untuk branch Proton 9 (dan sebaliknya).
+  # Override dengan PATCH_SET=proton-9|proton-11; default: ditebak dari SOURCE_REF (berisi "9.0" -> proton-9).
+  if [ -z "${PATCH_SET:-}" ]; then
+    case "$SOURCE_REF" in *9.0*|*proton_9*) PATCH_SET=proton-9 ;; *) PATCH_SET=proton-11 ;; esac
+  fi
+  PATCH_DIR="$ROOT/patches/$PATCH_SET"; [ -d "$PATCH_DIR" ] || PATCH_DIR="$ROOT/patches"
+  log "Set patch: ${PATCH_DIR#$ROOT/}"
+  for p in "$PATCH_DIR"/*.patch; do
     [ -e "$p" ] || continue
-    log "Terapkan patch tambahan: $(basename "$p")"; git -C "$SRC" apply "$p"
+    log "Terapkan patch tambahan: $(basename "$p")"
+    git -C "$SRC" apply "$p" || die "Patch $(basename "$p") tidak cocok dengan source ${SOURCE_REF:-default}. Cek set patch (PATCH_SET) atau buat ulang patch-nya."
   done
 fi
 # bionic tidak punya shm_open/shm_unlink -> sisipkan shim setelah #include terakhir (idempoten).
