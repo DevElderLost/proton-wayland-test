@@ -281,15 +281,19 @@ if [ -d "$STAGE/arm64-v8a" ]; then
   ln -sfn arm64-v8a/bin "$STAGE/bin"
   ln -sfn arm64-v8a/lib "$STAGE/lib"
 fi
-# Loader fork ini ada di lib/wine/aarch64-unix/ (bersebelahan dengan ntdll.so). bin/wine harus SYMLINK ke sana
-# supaya /proc/self/exe menunjuk ke folder itu; salinan di bin/ akan mencari bin/ntdll.so dan gagal.
+# Layout loader beda per set source:
+#   - Proton 11: loader ada di lib/wine/aarch64-unix/ (bersebelahan dengan ntdll.so). bin/wine harus SYMLINK ke sana
+#     supaya /proc/self/exe menunjuk ke folder itu; salinan di bin/ akan mencari bin/ntdll.so dan gagal.
+#   - Proton 9 (proton_9.0_arm64ec_add_steam): `make install` memasang loader langsung sebagai bin/wine dan
+#     bin/wine-preloader (file asli), tanpa salinan di lib/wine/aarch64-unix/. Itu layout Wine standar, jadi dibiarkan.
 for f in wine wine-preloader; do
   if [ ! -e "$A/bin/$f" ] && [ -f "$A/lib/wine/aarch64-unix/$f" ]; then
     log "Symlink bin/$f -> ../lib/wine/aarch64-unix/$f"
     ln -s "../lib/wine/aarch64-unix/$f" "$A/bin/$f"
   fi
 done
-[ -f "$A/lib/wine/aarch64-unix/wine" ] || die "loader lib/wine/aarch64-unix/wine tidak ada di stage"
+[ -f "$A/lib/wine/aarch64-unix/wine" ] || [ -f "$A/bin/wine" ] \
+  || die "loader wine tidak ada di stage (dicari di bin/wine dan lib/wine/aarch64-unix/wine)"
 [ -f "$A/lib/wine/aarch64-unix/ntdll.so" ] || die "lib/wine/aarch64-unix/ntdll.so tidak ada di stage"
 [ -d "$STAGE/share/wine/nls" ] || die "share/wine/nls tidak ada di stage (Wine butuh locale.nls)"
 BROKEN="$(find "$A/bin" -xtype l 2>/dev/null)"
