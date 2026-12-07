@@ -133,4 +133,23 @@ if [ "$ENABLE_X11" = "1" ]; then
   ac libXcomposite $XORG/lib/libXcomposite-0.4.6.tar.xz
   ac libXinerama   $XORG/lib/libXinerama-1.1.5.tar.xz
 fi
+# ---------- libudev-zero (statis) -> winebus.so dengan backend UDEV (evdev/hidraw) ----------
+# Android tidak punya libudev. Dibuild STATIS (libudev.a + libudev.h + libudev.pc di $DEPS) supaya configure Wine
+# mendefinisikan HAVE_UDEV dan winebus.so membawa implementasinya sendiri (tanpa libudev.so.1 saat runtime).
+# -fvisibility=hidden: simbol udev_* tidak diekspor dari winebus.so.
+if [ "${ENABLE_UDEV:-1}" = "1" ] && { [ ! -f "$STAMP/libudev-zero" ] || [ ! -f "$DEPS/lib/libudev.a" ]; }; then
+  UV="${UDEV_ZERO_VERSION:-1.0.3}"
+  log "deps: libudev-zero $UV (statis)"
+  UTAR="$WORK/dl/libudev-zero-$UV.tar.gz"
+  [ -f "$UTAR" ] || curl -fsSL --retry 3 -o "$UTAR" "https://codeload.github.com/illiliti/libudev-zero/tar.gz/refs/tags/$UV"
+  rm -rf "$WORK/deps-src/libudev-zero-$UV"; mkdir -p "$WORK/deps-src/libudev-zero-$UV"
+  tar -xzf "$UTAR" -C "$WORK/deps-src/libudev-zero-$UV" --strip-components=1
+  make -C "$WORK/deps-src/libudev-zero-$UV" clean >/dev/null 2>&1 || true
+  # AR di Makefile-nya di-assign (bukan ?=), jadi harus lewat argumen make
+  make -C "$WORK/deps-src/libudev-zero-$UV" CC="$CC_T" AR="$AR" \
+    CFLAGS="-O2 -g0 -fPIC -fvisibility=hidden -w" PREFIX="$DEPS" LIBDIR="$DEPS/lib" install-static
+  [ -f "$DEPS/lib/libudev.a" ] && [ -f "$DEPS/include/libudev.h" ] && [ -f "$DEPS/lib/pkgconfig/libudev.pc" ] \
+    || die "libudev-zero tidak terpasang di $DEPS (libudev.a/libudev.h/libudev.pc)"
+  touch "$STAMP/libudev-zero"
+fi
 log "Dependensi selesai -> $DEPS"

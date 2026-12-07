@@ -30,6 +30,22 @@ if [ ! -d "$SRC/.git" ]; then
     git -C "$SRC" apply "$p" || die "Patch $(basename "$p") tidak cocok dengan source ${SOURCE_REF:-default}. Cek set patch (PATCH_SET) atau buat ulang patch-nya."
   done
 fi
+# ---------- Patch source input (DroidDeck): dikerjakan di tree ini, bukan overlay biner ----------
+#  - setupapi/cfgmgr32: CM_Get_Device_Interface_List{,_Size}{A,W} (HIDAPI/SDL3 tidak menemukan perangkat HID bila masih stub)
+#  - hidclass.sys: antrean input kecil untuk perangkat Valve (Deck pad hidraw tidak tertunda ~125-250 ms)
+# Skrip idempoten dan memeriksa struktur source; bila tidak cocok, file tidak diubah (hidclass: kode keluar 3 = dilewati).
+if [ "${SOURCE_PATCH_HID:-1}" = "1" ]; then
+  DD_SET="${PATCH_SET:-}"
+  if [ -z "$DD_SET" ]; then case "${SOURCE_REF:-}" in *9.0*|*proton_9*) DD_SET=proton-9 ;; *) DD_SET=proton-11 ;; esac; fi
+  # stub ARM64EC buatan winebuild Wine 9.0 ditolak lld 19 -> hanya source Proton 9 yang perlu --convert-stubs
+  DD_FLAG=""; [ "$DD_SET" = "proton-9" ] && DD_FLAG="--convert-stubs"
+  log "Patch source input (set $DD_SET): setupapi/cfgmgr32 ${DD_FLAG:+($DD_FLAG)}"
+  python3 "$ROOT/scripts/ddpatch/patch_setupapi_cfgmgr.py" "$SRC" $DD_FLAG || die "patch setupapi/cfgmgr32 gagal"
+  log "Patch source input: hidclass.sys (antrean perangkat Valve)"
+  DD_RC=0; python3 "$ROOT/scripts/ddpatch/patch_hidclass_queue.py" "$SRC" || DD_RC=$?
+  if [ "$DD_RC" -eq 3 ]; then log "PERINGATAN: struktur hidclass di source ini tidak dikenali; patch antrean dilewati"
+  elif [ "$DD_RC" -ne 0 ]; then die "patch hidclass gagal (kode $DD_RC)"; fi
+fi
 # bionic tidak punya shm_open/shm_unlink -> sisipkan shim setelah #include terakhir (idempoten).
 # Sengaja BUKAN -include/CFLAGS: itu meng-include header libc sebelum config.h (_GNU_SOURCE) dan
 # merusak deklarasi pipe2/strchrnul/futimes/process_vm_readv di file lain.
@@ -240,6 +256,8 @@ done
 # scripts/compat/bionic-shm.h yang disisipkan setelah #include terakhir kedua fsync.c (lihat atas).
 # dlls/amd_ags_x64/unixlib.c meng-include <xf86drm.h>/<amdgpu.h> tanpa guard HAVE_* (libdrm tidak ada di bionic)
 # -> "fatal error: 'xf86drm.h' file not found". AGS hanya untuk GPU AMD, tidak relevan di Android -> dimatikan.
+# --with-udev membuat configure GAGAL (bukan diam-diam tanpa udev) bila libudev tidak ditemukan di $DEPS.
+UDEV_OPTS=(); [ "${ENABLE_UDEV:-1}" = "1" ] && UDEV_OPTS=(--with-udev)
 if [ ! -f "$BLD/Makefile" ]; then
   log "Configure (arm64ec,aarch64,i386 + winewayland.drv)"
   rm -rf "$BLD"; mkdir -p "$BLD"
@@ -250,6 +268,7 @@ if [ ! -f "$BLD/Makefile" ]; then
       --enable-archs=arm64ec,aarch64,i386 \
       --disable-tests --disable-amd_ags_x64 --disable-wineandroid_drv \
       --with-wayland --with-freetype \
+      "${UDEV_OPTS[@]}" \
       "${X_OPTS[@]}" \
       --without-oss --without-alsa --without-cups --without-sane --without-gphoto \
       --without-v4l2 --without-usb --without-krb5 --without-capi --without-pcap \
@@ -260,6 +279,12 @@ if [ ! -f "$BLD/Makefile" ]; then
       CROSSLDFLAGS="-rtlib=compiler-rt" )
   grep -E 'winewayland|WAYLAND|XKBCOMMON' "$BLD/config.log" | head -n 20 || true
   grep -q 'winewayland.drv' "$BLD/Makefile" || { diag_wayland; diag_configure_error "Wayland development files not found"; die "winewayland.drv tidak ikut dikonfigurasi (cek wayland/xkbcommon di config.log)"; }
+fi
+
+if [ "${ENABLE_UDEV:-1}" = "1" ]; then
+  grep -q '^#define HAVE_UDEV 1' "$BLD/include/config.h" \
+    || die "HAVE_UDEV tidak terdefinisi di config.h: build lama tanpa libudev. Hapus $BLD (atau work/wine-build) lalu build ulang."
+  log "winebus: backend UDEV (evdev/hidraw) ikut dikompilasi"
 fi
 
 # ---------- Build & install ----------
