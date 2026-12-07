@@ -1,0 +1,44 @@
+From: DevElderLost
+Subject: [PATCH] server: send_hardware_message uses the desktop of the target window
+
+winewayland.drv reads events in a thread created at driver load, before
+explorer.exe calls SetThreadDesktop() for /desktop=shell. Events sent for
+explorer's own windows (taskbar, Start button) were therefore dropped as
+"different desktop". Allow it when the target window is in the same process.
+---
+diff --git a/server/queue.c b/server/queue.c
+index b480dd6..173257e 100644
+--- a/server/queue.c
++++ b/server/queue.c
+@@ -3103,13 +3103,28 @@ DECL_HANDLER(send_hardware_message)
+ 
+     if (req->win)
+     {
+-        if (!(thread = get_window_thread( req->win ))) return;
+-        if (desktop != thread->queue->input->desktop)
++        if (!(thread = get_window_thread( req->win )))
+         {
+-            /* don't allow queuing events to a different desktop */
+             release_object( desktop );
+             return;
+         }
++        if (desktop != thread->queue->input->desktop)
++        {
++            /* Input from a thread of the same process goes to the desktop of the target window.
++             * winewayland.drv reads events in its own thread, created when the driver is loaded,
++             * before explorer.exe has switched its main thread to the desktop it created with
++             * /desktop=name,WxH: without this the events for explorer's windows (taskbar, start
++             * menu) were dropped. Any other process still can't queue events to another desktop. */
++            if (thread->process != current->process)
++            {
++                /* don't allow queuing events to a different desktop */
++                release_object( thread );
++                release_object( desktop );
++                return;
++            }
++            release_object( desktop );
++            desktop = (struct desktop *)grab_object( thread->queue->input->desktop );
++        }
+     }
+ 
+     reply->prev_x = desktop->shared->cursor.x;
