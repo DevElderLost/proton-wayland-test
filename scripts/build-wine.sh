@@ -36,6 +36,8 @@ fi
 for f in dlls/ntdll/unix/fsync.c server/fsync.c; do
   [ -f "$SRC/$f" ] || continue
   grep -q 'bionic-shm.h' "$SRC/$f" && continue
+  # Source sudah punya shm_open/shm_unlink sendiri untuk Android -> shim akan bentrok (redefinition).
+  grep -qE '^static int shm_(open|unlink)\(' "$SRC/$f" && { log "Shim shm dilewati di $f (sudah ada di source)"; continue; }
   last="$(grep -n '^[[:space:]]*#[[:space:]]*include' "$SRC/$f" | tail -n 1 | cut -d: -f1)"
   [ -n "$last" ] || continue
   sed -i "${last}a #define BIONIC_SHM_WANTED 1\n#include \"$ROOT/scripts/compat/bionic-shm.h\"" "$SRC/$f"
@@ -254,7 +256,8 @@ if [ ! -f "$BLD/Makefile" ]; then
       CC="$CC_T" CXX="${CCP}$NDK_BIN/${TRIPLE}${SDK}-clang++" \
       CFLAGS="-O2 -g0 -fPIC $INC" CPPFLAGS="$INC" \
       LDFLAGS="$LIB -Wl,-z,max-page-size=16384" \
-      CROSSCFLAGS="-O2 -g0" )
+      CROSSCFLAGS="-O2 -g0 -Wno-incompatible-pointer-types -Wno-int-conversion -Wno-implicit-function-declaration" \
+      CROSSLDFLAGS="-rtlib=compiler-rt" )
   grep -E 'winewayland|WAYLAND|XKBCOMMON' "$BLD/config.log" | head -n 20 || true
   grep -q 'winewayland.drv' "$BLD/Makefile" || { diag_wayland; diag_configure_error "Wayland development files not found"; die "winewayland.drv tidak ikut dikonfigurasi (cek wayland/xkbcommon di config.log)"; }
 fi

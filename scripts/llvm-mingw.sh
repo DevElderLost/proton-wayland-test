@@ -8,16 +8,17 @@ _gh_api() { # url -> json (kosong bila gagal)
 }
 
 install_llvm_mingw() { # $1 = tag rilis atau "latest"
-  local ver=$1 json ep tag url
-  if [ "$ver" != "latest" ] && [ "$(cat "$LLVM_MINGW/.version" 2>/dev/null)" = "$ver" ]; then return 0; fi
+  local ver=$1 json ep tag url repo="${LLVM_MINGW_REPO:-mstorsjo/llvm-mingw}"
+  if [ "$ver" != "latest" ] && [ "$(cat "$LLVM_MINGW/.version" 2>/dev/null)" = "$repo@$ver" ]; then return 0; fi
   if [ "$ver" = "latest" ]; then ep=latest; else ep="tags/$ver"; fi
-  json="$(_gh_api "https://api.github.com/repos/mstorsjo/llvm-mingw/releases/$ep")"
+  json="$(_gh_api "https://api.github.com/repos/$repo/releases/$ep")"
   tag="$(jq -r '.tag_name // empty' <<<"$json" 2>/dev/null || true)"
   url="$(jq -r '[.assets[].browser_download_url | select(test("ucrt-ubuntu-[0-9.]+-x86_64\\.tar\\.xz$"))][0] // empty' <<<"$json" 2>/dev/null || true)"
   if [ -z "$tag" ] || [ -z "$url" ]; then   # API gagal -> pakai URL tebakan
     [ "$ver" = "latest" ] && die "tidak bisa membaca rilis llvm-mingw terbaru dari GitHub API"
-    tag="$ver"; url="https://github.com/mstorsjo/llvm-mingw/releases/download/$ver/llvm-mingw-$ver-ucrt-ubuntu-20.04-x86_64.tar.xz"
+    tag="$ver"; url="https://github.com/$repo/releases/download/$ver/llvm-mingw-$ver-ucrt-ubuntu-22.04-x86_64.tar.xz"
   fi
+  tag="$repo@$tag"
   if [ "$(cat "$LLVM_MINGW/.version" 2>/dev/null)" = "$tag" ]; then return 0; fi
   log "llvm-mingw $tag"
   rm -rf "$LLVM_MINGW"; mkdir -p "$LLVM_MINGW"
