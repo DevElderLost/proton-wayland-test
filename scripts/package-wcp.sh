@@ -170,6 +170,14 @@ if [ "$ENABLE_X11" = "1" ] && [ "$BUNDLE_X11_LIBS" = "1" ]; then
   shopt -u nullglob
 fi
 
+# Driver audio harus ada di paket; kalau tidak, Wine senyap di mode ALSA maupun Pulse.
+if [ "${ENABLE_AUDIO:-1}" = "1" ]; then
+  for d in winealsa winepulse; do
+    [ -f "$UNIX_DIR/$d.so" ] || die "$d.so tidak ada di stage (driver audio tidak terbangun)"
+    log "$d.so NEEDED (harus ada di imagefs Winlator saat runtime): $(needed_of "$UNIX_DIR/$d.so" | tr '\n' ' ')"
+  done
+fi
+
 # Data keymap untuk winewayland (Android tidak punya /usr/share/X11/xkb)
 if [ -d /usr/share/X11/xkb ]; then
   mkdir -p "$STAGE/share/X11"; rm -rf "$STAGE/share/X11/xkb"

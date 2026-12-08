@@ -45,5 +45,6 @@ Default ada di `config/build.env`; bisa di-override lewat env, argumen `build.sh
 - `winex11.drv` tetap dibangun (`ENABLE_X11=1`) karena Winlator bionic memakai X server.
 - `prefixPack.txz` tidak bisa dibuat di host x86 (butuh menjalankan Wine arm64). Isi `PREFIX_PACK_SOURCE`
   dengan URL `prefixPack.txz` atau `.wcp` Proton lain yang sudah punya.
-- Audio (`winepulse`) butuh libpulse bionic: sediakan lewat `EXTRA_SYSROOT=<prefix>` (berisi `include/`,
-  `lib/`, `lib/pkgconfig/`) kalau fork-mu memakainya.
+- Audio: `winealsa.drv` dan `winepulse.drv` dibangun (`ENABLE_AUDIO=1`) memakai header host (`libasound2-dev`,
+  `libpulse-dev`) dan stub link. `libasound.so.2` / `libpulse.so.0` bionic harus ada di imagefs Winlator saat runtime
+  (tidak dibundel). Pilih driver lewat registry `HKCU\Software\Wine\Drivers` nilai `Audio` (`alsa` / `pulse`).

@@ -9,7 +9,8 @@ $SUDO apt-get update -y
 $SUDO apt-get install -y --no-install-recommends \
   build-essential git curl wget unzip xz-utils zstd ca-certificates pkg-config \
   flex bison gettext gperf autoconf automake libtool m4 perl python3 python3-pip \
-  meson ninja-build cmake ccache jq patchelf binutils libwayland-dev libwayland-bin wayland-protocols xkb-data libfreetype-dev
+  meson ninja-build cmake ccache jq patchelf binutils libwayland-dev libwayland-bin wayland-protocols xkb-data libfreetype-dev \
+  libasound2-dev libpulse-dev
 
 mkdir -p "$TOOLCHAINS"
 if [ ! -d "$NDK_HOME" ]; then

@@ -258,6 +258,9 @@ done
 # -> "fatal error: 'xf86drm.h' file not found". AGS hanya untuk GPU AMD, tidak relevan di Android -> dimatikan.
 # --with-udev membuat configure GAGAL (bukan diam-diam tanpa udev) bila libudev tidak ditemukan di $DEPS.
 UDEV_OPTS=(); [ "${ENABLE_UDEV:-1}" = "1" ] && UDEV_OPTS=(--with-udev)
+# Audio: tanpa winealsa.drv/winepulse.drv Wine tidak punya driver suara sama sekali (mode ALSA & Pulse sama-sama senyap).
+# --with-alsa/--with-pulse membuat configure memberi peringatan keras bila header/library tidak ditemukan.
+AUDIO_OPTS=(--without-alsa --without-pulse); [ "${ENABLE_AUDIO:-1}" = "1" ] && AUDIO_OPTS=(--with-alsa --with-pulse)
 # SDL: hanya header (build-deps.sh); soname di-preset karena tidak ada libSDL2 untuk dites-link. --with-sdl membuat configure
 # GAGAL bila SDL.h tidak ditemukan.
 SDL_OPTS=(); [ "${ENABLE_SDL_BUS:-1}" = "1" ] && SDL_OPTS=(--with-sdl "ac_cv_lib_soname_SDL2=${SDL_SONAME:-libSDL2-2.0.so}")
@@ -274,7 +277,7 @@ if [ ! -f "$BLD/Makefile" ]; then
       "${UDEV_OPTS[@]}" \
       "${SDL_OPTS[@]}" \
       "${X_OPTS[@]}" \
-      --without-oss --without-alsa --without-cups --without-sane --without-gphoto \
+      --without-oss "${AUDIO_OPTS[@]}" --without-cups --without-sane --without-gphoto \
       --without-v4l2 --without-usb --without-krb5 --without-capi --without-pcap \
       CC="$CC_T" CXX="${CCP}$NDK_BIN/${TRIPLE}${SDK}-clang++" \
       CFLAGS="-O2 -g0 -fPIC $INC" CPPFLAGS="$INC" \
@@ -285,6 +288,13 @@ if [ ! -f "$BLD/Makefile" ]; then
   grep -q 'winewayland.drv' "$BLD/Makefile" || { diag_wayland; diag_configure_error "Wayland development files not found"; die "winewayland.drv tidak ikut dikonfigurasi (cek wayland/xkbcommon di config.log)"; }
 fi
 
+if [ "${ENABLE_AUDIO:-1}" = "1" ]; then
+  for m in winealsa.drv winepulse.drv; do
+    grep -q "dlls/$m" "$BLD/Makefile" || { grep -n -i -E 'alsa|pulse' "$BLD/config.log" | tail -n 30; \
+      die "$m tidak ikut dikonfigurasi (cek header/stub libasound & libpulse di $DEPS). Bila build lama: hapus $BLD lalu build ulang."; }
+  done
+  log "audio: winealsa.drv + winepulse.drv ikut dikompilasi"
+fi
 if [ "${ENABLE_UDEV:-1}" = "1" ]; then
   grep -q '^#define HAVE_UDEV 1' "$BLD/include/config.h" \
     || die "HAVE_UDEV tidak terdefinisi di config.h: build lama tanpa libudev. Hapus $BLD (atau work/wine-build) lalu build ulang."

@@ -173,4 +173,44 @@ Cflags: -I\${includedir}/SDL2
 PCEOF
   touch "$STAMP/sdl2-headers"
 fi
+# ---------- Audio: header + stub link libasound / libpulse -> winealsa.drv & winepulse.drv ----------
+# Wine hanya butuh header (API publik netral arsitektur) dan sebuah libasound.so / libpulse.so untuk di-LINK. Library
+# aslinya (bionic) dimuat dari imagefs Winlator saat runtime, jadi di sini dibuat stub kosong ber-SONAME sama
+# (libasound.so.2 / libpulse.so.0), tanpa versioning simbol (tidak ada verneed yang bisa ditolak pemuat bionic).
+# Stub TIDAK ikut dibundel ke paket.
+if [ "${ENABLE_AUDIO:-1}" = "1" ] && { [ ! -f "$STAMP/audio-stubs" ] || [ ! -f "$DEPS/lib/libasound.so" ] || [ ! -f "$DEPS/lib/libpulse.so" ]; }; then
+  log "deps: header + stub link libasound/libpulse"
+  [ -f /usr/include/alsa/asoundlib.h ] || die "alsa/asoundlib.h host tidak ada (apt: libasound2-dev)"
+  [ -f /usr/include/pulse/pulseaudio.h ] || die "pulse/pulseaudio.h host tidak ada (apt: libpulse-dev)"
+  rm -rf "$DEPS/include/alsa" "$DEPS/include/pulse"
+  cp -rL /usr/include/alsa /usr/include/pulse "$DEPS/include/"
+  host_so() { local f; for f in /usr/lib/*/"$1" /usr/lib/"$1" /lib/*/"$1"; do [ -e "$f" ] && { echo "$f"; return 0; }; done; return 1; }
+  mkstub() { # nama-berkas soname nama-lib-host prefix-simbol
+    local out=$1 soname=$2 host c syms
+    host="$(host_so "$3")" || die "$3 host tidak ada (apt: libasound2-dev / libpulse-dev)"
+    c="$WORK/deps-build/$out.stub.c"; syms="$WORK/deps-build/$out.syms"
+    nm -D --defined-only "$host" | awk 'NF==3 && $2 ~ /^[A-Za-z]$/ {print $2, $3}' | sed 's/@.*//' \
+      | grep -E " ($4)" | sort -u -k2,2 > "$syms"
+    [ -s "$syms" ] || die "tidak ada simbol $4 di $host"
+    while read -r t s; do
+      case "$t" in T|W|i) echo "void $s(void) {}" ;; *) echo "char $s[16];" ;; esac
+    done < "$syms" > "$c"
+    "$CC_T" -shared -fPIC -nostdlib -O0 -Wl,-soname,"$soname" -Wl,-z,max-page-size=16384 -o "$DEPS/lib/$out" "$c"
+    log "stub $out: $(wc -l < "$syms") simbol, SONAME $soname"
+  }
+  mkstub libasound.so libasound.so.2 libasound.so.2 'snd_|SND_'
+  mkstub libpulse.so libpulse.so.0 libpulse.so.0 'pa_|PA_'
+  PV="$(pkg-config --modversion libpulse 2>/dev/null || echo 16.1)"
+  cat > "$DEPS/lib/pkgconfig/libpulse.pc" <<PCEOF
+prefix=$DEPS
+libdir=\${prefix}/lib
+includedir=\${prefix}/include
+Name: libpulse
+Description: PulseAudio client (header + stub link saja; libpulse.so.0 asli dimuat dari imagefs)
+Version: $PV
+Libs: -L\${libdir} -lpulse
+Cflags: -I\${includedir}
+PCEOF
+  touch "$STAMP/audio-stubs"
+fi
 log "Dependensi selesai -> $DEPS"
