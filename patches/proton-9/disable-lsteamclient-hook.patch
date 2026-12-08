@@ -1,0 +1,19 @@
+--- a/dlls/ntdll/loader.c
++++ b/dlls/ntdll/loader.c
+@@ -2421,9 +2421,14 @@
+ 
+     if (use != -1) return use;
+ 
+-    use = !get_env( L"PROTON_DISABLE_LSTEAMCLIENT", env, sizeof(env) ) || *env == '0';
++    /* Android/ARM64EC: jangan menambahkan logika Steam ke game. Hook ini menimpa export dan entry point
++     * steamclient(64).dll / gameoverlayrenderer(64).dll milik game (mis. milik emulator Steam seperti CODEX64)
++     * dengan trampoline ke lsteamclient.dll, sehingga DllMain DLL tersebut gagal (c0000005). Default: mati.
++     * Hanya aktif bila PROTON_ENABLE_LSTEAMCLIENT=1 (misalnya untuk menjalankan klien Steam asli). */
++    use = get_env( L"PROTON_ENABLE_LSTEAMCLIENT", env, sizeof(env) ) && *env != '0' &&
++          !(get_env( L"PROTON_DISABLE_LSTEAMCLIENT", env, sizeof(env) ) && *env != '0');
+     if (!use)
+-        ERR("lsteamclient disabled.\n");
++        TRACE("lsteamclient hook disabled.\n");
+     return use;
+ }
+ 
