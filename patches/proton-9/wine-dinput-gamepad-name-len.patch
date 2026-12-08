@@ -1,0 +1,25 @@
+--- a/dlls/dinput/gamepad.c
++++ b/dlls/dinput/gamepad.c
+@@ -163,7 +163,7 @@
+     if (res == SOCKET_ERROR) return FALSE;
+     
+     res = recvfrom( server_sock, buffer, BUFFER_SIZE, 0, NULL, 0 );
+-    if (res == SOCKET_ERROR || buffer[0] != REQUEST_CODE_GET_GAMEPAD) return FALSE;
++    if (res == SOCKET_ERROR || res < 6 || buffer[0] != REQUEST_CODE_GET_GAMEPAD) return FALSE;
+     
+     gamepad_id = *(int*)(buffer + 1);
+     if (gamepad_id == 0) 
+@@ -181,8 +181,11 @@
+     
+     if (gamepad_name != NULL) 
+     {
+-        int name_len;
+-        name_len = *(int*)(buffer + 6);
++        int name_len = 0;
++        /* name_len comes from the UDP packet: never trust it. Keep the copy inside the datagram that was received
++         * and inside the caller's 64 byte gamepad_name buffer (BUFFER_SIZE - 10 bytes of name at most). */
++        if (res >= 10) name_len = *(int*)(buffer + 6);
++        if (name_len < 0 || name_len > res - 10 || name_len > BUFFER_SIZE - 10) name_len = 0;
+         memcpy( gamepad_name, buffer + 10, name_len );
+         gamepad_name[name_len] = '\0';
+     }
