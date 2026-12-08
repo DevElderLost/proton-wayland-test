@@ -1,0 +1,85 @@
+From: DroidDeck
+Subject: [PATCH] xinput1_3: teruskan XInputSetState (rumble) ke WinHandler lewat UDP
+
+xinput1_3 versi Winlator membaca pad dari UDP 7949 tetapi XInputSetState tidak mengirim apa pun,
+jadi game XInput tidak pernah bergetar. Kirim kode 14 ke WinHandler (127.0.0.1:7947).
+---
+diff --git a/dlls/xinput1_3/main.c b/dlls/xinput1_3/main.c
+index 1814406..735b9b0 100644
+--- a/dlls/xinput1_3/main.c
++++ b/dlls/xinput1_3/main.c
+@@ -53,6 +53,7 @@
+ #define REQUEST_CODE_GET_GAMEPAD 8
+ #define REQUEST_CODE_GET_GAMEPAD_STATE 9
+ #define REQUEST_CODE_RELEASE_GAMEPAD 10
++#define REQUEST_CODE_SET_GAMEPAD_VIBRATION 14
+ 
+ #define FLAG_DINPUT_MAPPER_STANDARD 0x01
+ #define FLAG_DINPUT_MAPPER_XINPUT 0x02
+@@ -202,10 +203,39 @@ static BOOL controller_check_caps(void)
+     return TRUE;
+ }
+ 
++/* Winlator: XInputSetState dulu dibuang. Kirim kecepatan motor ke WinHandler (port 7947) supaya pad virtual
++ * DroidDeck/OSC atau controller fisik bisa bergetar. Format: [0]=14, [1..4]=id pad, [5..6]=kiri, [7..8]=kanan. */
++static WORD last_left_motor = 0xffff, last_right_motor = 0xffff;
++
++static void send_vibration_request(WORD left, WORD right)
++{
++    char buffer[BUFFER_SIZE];
++    struct sockaddr_in client_addr;
++    int id;
++
++    if (server_sock == INVALID_SOCKET) return;
++    if (left == last_left_motor && right == last_right_motor) return;
++    last_left_motor = left;
++    last_right_motor = right;
++
++    client_addr.sin_family = AF_INET;
++    client_addr.sin_addr.s_addr = inet_addr("127.0.0.1");
++    client_addr.sin_port = htons(CLIENT_PORT);
++
++    memset(buffer, 0, sizeof(buffer));
++    id = controller.id;
++    buffer[0] = REQUEST_CODE_SET_GAMEPAD_VIBRATION;
++    memcpy(buffer + 1, &id, sizeof(id));
++    memcpy(buffer + 5, &left, sizeof(left));
++    memcpy(buffer + 7, &right, sizeof(right));
++    sendto(server_sock, buffer, BUFFER_SIZE, 0, (struct sockaddr*)&client_addr, sizeof(client_addr));
++}
++
+ static void controller_destroy(void)
+ {   
+     EnterCriticalSection(&controller.crit);
+     thread_running = FALSE;
++    if (last_left_motor || last_right_motor) send_vibration_request(0, 0);
+     release_gamepad_request();
+     xinput_min_index = 3;
+     
+@@ -433,7 +463,10 @@ void WINAPI DECLSPEC_HOTPATCH XInputEnable(BOOL enable)
+     start_read_thread();
+ 
+     if (!controller.connected) return;
+-    controller.enabled = enable;    
++    EnterCriticalSection(&controller.crit);
++    controller.enabled = enable;
++    if (!enable) send_vibration_request(0, 0);
++    LeaveCriticalSection(&controller.crit);
+ }
+ 
+ DWORD WINAPI DECLSPEC_HOTPATCH XInputSetState(DWORD index, XINPUT_VIBRATION *vibration)
+@@ -443,8 +476,14 @@ DWORD WINAPI DECLSPEC_HOTPATCH XInputSetState(DWORD index, XINPUT_VIBRATION *vib
+     start_read_thread();
+ 
+     if (index >= XUSER_MAX_COUNT) return ERROR_BAD_ARGUMENTS;
++    if (index == xinput_min_index) index = 0; /* indeks yang sama dengan XInputGetState */
+     if (!controller_is_connected(index)) return ERROR_DEVICE_NOT_CONNECTED;
++    if (!vibration) return ERROR_BAD_ARGUMENTS;
+ 
++    EnterCriticalSection(&controller.crit);
++    if (controller.enabled)
++        send_vibration_request(vibration->wLeftMotorSpeed, vibration->wRightMotorSpeed);
++    LeaveCriticalSection(&controller.crit);
+     return ERROR_SUCCESS;
+ }
+ 
