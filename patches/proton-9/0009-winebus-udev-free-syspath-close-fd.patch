@@ -1,0 +1,52 @@
+From: DevElderLost
+Subject: [PATCH] winebus: udev backend: free syspath and close fd on early failure
+
+Dua kebocoran di jalur enumerasi udev (dipakai untuk evdev dan hidraw, termasuk mode
+DisableUdevd yang memindai /dev dan /dev/input lewat inotify):
+
+- maybe_add_devnode(): hasil realpath() tidak pernah di-free pada jalur sukses (hanya pada
+  jalur error). Tiap node yang ditambahkan (hidraw16, eventN, termasuk tiap IN_ATTRIB yang
+  memicu remove+add) membocorkan satu string.
+- udev_add_device(): bila raw_device_create()/hid_device_create() gagal, fd yang sudah dibuka
+  tidak ditutup, padahal pemanggil sudah menyerahkan kepemilikannya.
+
+Tidak ada perubahan perilaku selain itu.
+---
+diff --git a/dlls/winebus.sys/bus_udev.c b/dlls/winebus.sys/bus_udev.c
+index 8553570..55ed7af 100644
+--- a/dlls/winebus.sys/bus_udev.c
++++ b/dlls/winebus.sys/bus_udev.c
+@@ -1774,7 +1774,11 @@ static void udev_add_device(struct udev_device *dev, int fd)
+ 
+     if (strcmp(subsystem, "hidraw") == 0)
+     {
+-        if (!(impl = raw_device_create(&hidraw_device_vtbl, sizeof(struct hidraw_device)))) return;
++        if (!(impl = raw_device_create(&hidraw_device_vtbl, sizeof(struct hidraw_device))))
++        {
++            close(fd);
++            return;
++        }
+         list_add_tail(&device_list, &impl->unix_device.entry);
+         impl->read_report = hidraw_device_read_report;
+         impl->udev_device = udev_device_ref(dev);
+@@ -1787,7 +1791,11 @@ static void udev_add_device(struct udev_device *dev, int fd)
+ #ifdef HAS_PROPER_INPUT_HEADER
+     else if (strcmp(subsystem, "input") == 0)
+     {
+-        if (!(impl = hid_device_create(&lnxev_device_vtbl, sizeof(struct lnxev_device)))) return;
++        if (!(impl = hid_device_create(&lnxev_device_vtbl, sizeof(struct lnxev_device))))
++        {
++            close(fd);
++            return;
++        }
+         list_add_tail(&device_list, &impl->unix_device.entry);
+         impl->read_report = lnxev_device_read_report;
+         impl->udev_device = udev_device_ref(dev);
+@@ -1855,6 +1863,7 @@ static void maybe_add_devnode(const char *base, const char *dir, const char *sub
+     TRACE("Adding device for %s\n", syspath);
+     udev_add_device(dev, fd);
+     udev_device_unref(dev);
++    free(syspath);
+     return;
+ 
+ error:
