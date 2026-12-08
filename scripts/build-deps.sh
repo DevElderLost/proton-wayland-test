@@ -152,4 +152,25 @@ if [ "${ENABLE_UDEV:-1}" = "1" ] && { [ ! -f "$STAMP/libudev-zero" ] || [ ! -f "
     || die "libudev-zero tidak terpasang di $DEPS (libudev.a/libudev.h/libudev.pc)"
   touch "$STAMP/libudev-zero"
 fi
+# ---------- Header SDL2 (tanpa library) -> backend SDL winebus ----------
+# configure Wine hanya mengecek SDL.h + soname; libSDL2 TIDAK di-link (bus_sdl.c memakai dlopen). sdl2.pc palsu agar
+# WINE_PACKAGE_FLAGS(SDL2) memberi -I yang benar.
+if [ "${ENABLE_SDL_BUS:-1}" = "1" ] && { [ ! -f "$STAMP/sdl2-headers" ] || [ ! -f "$DEPS/include/SDL2/SDL.h" ]; }; then
+  SR="${SDL_HEADERS_REF:-release-2.30.9}"
+  log "deps: header SDL2 ($SR)"
+  STAR="$WORK/dl/SDL-$SR.tar.gz"
+  [ -f "$STAR" ] || curl -fsSL --retry 3 -o "$STAR" "https://codeload.github.com/libsdl-org/SDL/tar.gz/refs/tags/$SR"
+  rm -rf "$DEPS/include/SDL2"; mkdir -p "$DEPS/include/SDL2"
+  tar -xzf "$STAR" -C "$DEPS/include/SDL2" --strip-components=2 --wildcards '*/include/*'
+  [ -f "$DEPS/include/SDL2/SDL.h" ] && [ -f "$DEPS/include/SDL2/SDL_revision.h" ] || die "header SDL2 tidak lengkap di $DEPS/include/SDL2"
+  cat > "$DEPS/lib/pkgconfig/sdl2.pc" <<PCEOF
+prefix=$DEPS
+includedir=\${prefix}/include
+Name: sdl2
+Description: SDL2 (hanya header; libSDL2 di-dlopen saat runtime oleh winebus)
+Version: ${SR#release-}
+Cflags: -I\${includedir}/SDL2
+PCEOF
+  touch "$STAMP/sdl2-headers"
+fi
 log "Dependensi selesai -> $DEPS"

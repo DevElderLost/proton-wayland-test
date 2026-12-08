@@ -258,6 +258,9 @@ done
 # -> "fatal error: 'xf86drm.h' file not found". AGS hanya untuk GPU AMD, tidak relevan di Android -> dimatikan.
 # --with-udev membuat configure GAGAL (bukan diam-diam tanpa udev) bila libudev tidak ditemukan di $DEPS.
 UDEV_OPTS=(); [ "${ENABLE_UDEV:-1}" = "1" ] && UDEV_OPTS=(--with-udev)
+# SDL: hanya header (build-deps.sh); soname di-preset karena tidak ada libSDL2 untuk dites-link. --with-sdl membuat configure
+# GAGAL bila SDL.h tidak ditemukan.
+SDL_OPTS=(); [ "${ENABLE_SDL_BUS:-1}" = "1" ] && SDL_OPTS=(--with-sdl "ac_cv_lib_soname_SDL2=${SDL_SONAME:-libSDL2-2.0.so}")
 if [ ! -f "$BLD/Makefile" ]; then
   log "Configure (arm64ec,aarch64,i386 + winewayland.drv)"
   rm -rf "$BLD"; mkdir -p "$BLD"
@@ -269,6 +272,7 @@ if [ ! -f "$BLD/Makefile" ]; then
       --disable-tests --disable-amd_ags_x64 --disable-wineandroid_drv \
       --with-wayland --with-freetype \
       "${UDEV_OPTS[@]}" \
+      "${SDL_OPTS[@]}" \
       "${X_OPTS[@]}" \
       --without-oss --without-alsa --without-cups --without-sane --without-gphoto \
       --without-v4l2 --without-usb --without-krb5 --without-capi --without-pcap \
@@ -285,6 +289,11 @@ if [ "${ENABLE_UDEV:-1}" = "1" ]; then
   grep -q '^#define HAVE_UDEV 1' "$BLD/include/config.h" \
     || die "HAVE_UDEV tidak terdefinisi di config.h: build lama tanpa libudev. Hapus $BLD (atau work/wine-build) lalu build ulang."
   log "winebus: backend UDEV (evdev/hidraw) ikut dikompilasi"
+fi
+if [ "${ENABLE_SDL_BUS:-1}" = "1" ]; then
+  grep -q '^#define HAVE_SDL_H 1' "$BLD/include/config.h" && grep -q '^#define SONAME_LIBSDL2 ' "$BLD/include/config.h" \
+    || die "HAVE_SDL_H/SONAME_LIBSDL2 tidak ada di config.h: build lama tanpa header SDL2. Hapus $BLD (atau work/wine-build) lalu build ulang."
+  log "winebus: backend SDL ikut dikompilasi ($(grep '^#define SONAME_LIBSDL2 ' "$BLD/include/config.h" | cut -d' ' -f3))"
 fi
 
 # ---------- Build & install ----------
