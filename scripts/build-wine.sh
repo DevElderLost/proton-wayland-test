@@ -45,7 +45,7 @@ fi
 # bionic tidak punya shm_open/shm_unlink -> sisipkan shim setelah #include terakhir (idempoten).
 # Sengaja BUKAN -include/CFLAGS: itu meng-include header libc sebelum config.h (_GNU_SOURCE) dan
 # merusak deklarasi pipe2/strchrnul/futimes/process_vm_readv di file lain.
-for f in dlls/ntdll/unix/fsync.c server/fsync.c; do
+for f in dlls/ntdll/unix/fsync.c server/fsync.c dlls/ntdll/unix/esync.c server/esync.c; do
   [ -f "$SRC/$f" ] || continue
   grep -q 'bionic-shm.h' "$SRC/$f" && continue
   # Source sudah punya shm_open/shm_unlink sendiri untuk Android -> shim akan bentrok (redefinition).

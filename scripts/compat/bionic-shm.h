@@ -1,6 +1,6 @@
 /* Shim POSIX shm_open/shm_unlink untuk bionic (Android libc tidak menyediakannya).
  * Disisipkan oleh scripts/build-wine.sh SESUDAH #include terakhir di dlls/ntdll/unix/fsync.c
- * dan server/fsync.c, dengan BIONIC_SHM_WANTED didefinisikan lebih dulu.
+ * server/fsync.c, dlls/ntdll/unix/esync.c dan server/esync.c, dengan BIONIC_SHM_WANTED didefinisikan lebih dulu.
  * JANGAN di-inject lewat -include/CFLAGS: header sistem yang ter-include sebelum config.h
  * (belum ada _GNU_SOURCE) merusak deklarasi pipe2/strchrnul/process_vm_readv/dst. di file lain.
  * Objek shm disimpan sebagai file biasa di $TMPDIR (default /tmp). */
