@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Pakai:  ./build.sh --version 11.0-2 --code 3 [--ref <branch/tag/sha>] [--repo <url>] [--sdk 28|35]
-#                    [--compression zstd|xz]
+#                    [--compression zstd|xz] [--series 9|10|11] [--mode arm64ec|biasa]
 #                    [--format wcp|tar.xz|tar.zst|all] [--prefix-pack <url|path>] [--no-x11] [--skip-setup]
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
@@ -14,6 +14,8 @@ while [ $# -gt 0 ]; do
     --sdk) export ANDROID_SDK="$2"; shift 2 ;;
     --format) export OUTPUT_FORMAT="$2"; shift 2 ;;
     --compression) export WCP_COMPRESSION="$2"; shift 2 ;;
+    --series) export PROTON_SERIES="$2"; shift 2 ;;
+    --mode) export BUILD_MODE="$2"; shift 2 ;;
     --prefix-pack) export PREFIX_PACK_SOURCE="$2"; shift 2 ;;
     --no-x11) export ENABLE_X11=0; shift ;;
     --skip-setup) SKIP_SETUP=1; shift ;;

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Cross-compile pustaka native untuk Android bionic aarch64 ke $DEPS:
+# Cross-compile pustaka native untuk Android bionic (aarch64, atau x86_64 di mode biasa) ke $DEPS:
 #   libffi, wayland (client/cursor), libxml2, libxkbcommon (+ libxkbregistry) -> untuk winewayland.drv
 #   freetype                                       -> font Wine
 #   xorgproto, xcb, libX11 & ekstensi              -> untuk winex11.drv (ENABLE_X11=1)
@@ -46,7 +46,8 @@ ac() { # nama url [argumen configure...]
   touch "$STAMP/$name"
 }
 
-CROSS="$WORK/android-aarch64.cross"
+CROSS="$WORK/android-$UNIX_ARCH.cross"
+MESON_CPU=armv8-a; [ "$UNIX_ARCH" = x86_64 ] && MESON_CPU=x86_64
 cat > "$CROSS" <<CEOF
 [binaries]
 c = '$CC_T'
@@ -56,8 +57,8 @@ strip = '$NDK_BIN/llvm-strip'
 pkg-config = 'pkg-config'
 [host_machine]
 system = 'android'
-cpu_family = 'aarch64'
-cpu = 'armv8-a'
+cpu_family = '$UNIX_ARCH'
+cpu = '$MESON_CPU'
 endian = 'little'
 [properties]
 needs_exe_wrapper = true

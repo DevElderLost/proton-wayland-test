@@ -1,0 +1,22 @@
+diff --git a/server/fsync.c b/server/fsync.c
+index 8097b86fcea..723afeaa43f 100644
+--- a/server/fsync.c
++++ b/server/fsync.c
+@@ -58,8 +58,15 @@ int do_fsync(void)
+ 
+     if (do_fsync_cached == -1)
+     {
+-        syscall( __NR_futex_waitv, 0, 0, 0, 0, 0);
+-        do_fsync_cached = getenv("WINEFSYNC") && atoi(getenv("WINEFSYNC")) && errno != ENOSYS && errno != EPERM;
++        /* Periksa env DULU, baru probe syscall. Di Android seccomp membunuh wineserver dengan SIGSYS pada
++         * syscall futex_waitv (449) yang tidak ada di allowlist, walau WINEFSYNC tidak diaktifkan. */
++        const char *env = getenv("WINEFSYNC");
++        if (!env || !atoi(env)) do_fsync_cached = 0;
++        else
++        {
++            syscall( __NR_futex_waitv, 0, 0, 0, 0, 0);
++            do_fsync_cached = errno != ENOSYS && errno != EPERM;
++        }
+     }
+ 
+     return do_fsync_cached;

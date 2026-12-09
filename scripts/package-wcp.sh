@@ -7,7 +7,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
 STAGE="$WORK/stage"
 [ -d "$STAGE/bin" ] || die "Stage kosong, jalankan scripts/build-wine.sh dulu"
 
-NAME="${WCP_NAME:-proton-${PROTON_VERSION}-arm64ec}"
+NAME="${WCP_NAME:-proton-${PROTON_VERSION}-${ARCH_LABEL}}"
 mkdir -p "$OUT" "$STAGE/lib" "$STAGE/share"
 
 log "Sertakan pustaka native (wayland/xkbcommon/xkbregistry/xml2/ffi/freetype${BUNDLE_X11_LIBS:+ + X11})"
@@ -26,7 +26,7 @@ READELF="$(command -v llvm-readelf || command -v readelf || true)"
 needed_of() { "$READELF" -d "$1" 2>/dev/null | sed -n 's/.*(NEEDED).*\[\(.*\)\].*/\1/p'; }
 find_dep() { local n=$1 f; for f in "$DEPS/lib/$n" "$DEPS/lib/$n".[0-9]*; do [ -e "$f" ] && { echo "$f"; return 0; }; done; return 1; }
 is_system_lib() { case "$1" in libc.so|libm.so|libdl.so|liblog.so|libz.so|libandroid.so|libEGL.so|libGLESv1_CM.so|libGLESv2.so|libvulkan.so|libstdc++.so|ntdll.so|win32u.so) return 0;; esac; return 1; }
-UNIX_DIR="$STAGE/lib/wine/aarch64-unix"
+UNIX_DIR="$STAGE/lib/wine/${UNIX_ARCH}-unix"
 WL_SO="$UNIX_DIR/winewayland.so"
 BUNDLED=()
 if [ -f "$WL_SO" ]; then
@@ -224,11 +224,16 @@ if want wcp; then
       cp "$TMP/src" "$STAGE/prefixPack.txz"
     fi
     HAS_PREFIX=1
+  elif [ -f "$ROOT/prefix/proton-$PROTON_SERIES.0/prefixPack.txz" ]; then
+    # prefixPack bawaan repo (Proton 10/11), tanpa URL. Isi lewat scripts/import-prefix.sh.
+    log "prefixPack bawaan repo: prefix/proton-$PROTON_SERIES.0/prefixPack.txz"
+    cp "$ROOT/prefix/proton-$PROTON_SERIES.0/prefixPack.txz" "$STAGE/prefixPack.txz"
+    HAS_PREFIX=1
   else
-    echo "PERINGATAN: PREFIX_PACK_SOURCE kosong -> .wcp tanpa prefixPack.txz (pakai prefixPack dari Proton/wcp lain)."
+    echo "PERINGATAN: PREFIX_PACK_SOURCE kosong dan tidak ada prefix/proton-$PROTON_SERIES.0/prefixPack.txz -> .wcp tanpa prefixPack.txz (pakai prefixPack dari Proton/wcp lain)."
   fi
 
-  export PROTON_VERSION VERSION_CODE DESCRIPTION
+  export PROTON_VERSION VERSION_CODE DESCRIPTION ARCH_LABEL
   python3 - "$STAGE" "$HAS_PREFIX" <<'PYEOF'
 import json, os, sys
 stage, has_prefix = sys.argv[1], sys.argv[2] == "1"
@@ -237,7 +242,7 @@ if has_prefix:
     wine["prefixPack"] = "prefixPack.txz"
 profile = {
     "type": "Proton",
-    "versionName": os.environ["PROTON_VERSION"] + "-arm64ec",
+    "versionName": os.environ["PROTON_VERSION"] + "-" + os.environ["ARCH_LABEL"],
     "versionCode": int(os.environ["VERSION_CODE"]),
     "description": os.environ["DESCRIPTION"],
     "wine": wine,

@@ -1,0 +1,41 @@
+diff --git a/dlls/ntdll/unix/uffd_tmp_defs.h b/dlls/ntdll/unix/uffd_tmp_defs.h
+index d9f7a286c58..9c09b79778c 100644
+--- a/dlls/ntdll/unix/uffd_tmp_defs.h
++++ b/dlls/ntdll/unix/uffd_tmp_defs.h
+@@ -3,10 +3,18 @@
+ 
+ #define UFFD_USER_MODE_ONLY 1
+ 
+-#ifdef __x86_64__
+-#define __NR_userfaultfd 323
+-#else
+-#define __NR_userfaultfd 374
++/* Nomor syscall userfaultfd berbeda tiap arsitektur. Nilai 374 hanya benar untuk i386; di arm64
++ * (Android) itu syscall yang tidak ada dan seccomp Android langsung membunuh proses dengan SIGSYS. */
++#ifndef __NR_userfaultfd
++# if defined(__x86_64__)
++#  define __NR_userfaultfd 323
++# elif defined(__aarch64__)
++#  define __NR_userfaultfd 282
++# elif defined(__arm__)
++#  define __NR_userfaultfd 388
++# else
++#  define __NR_userfaultfd 374
++# endif
+ #endif
+ 
+ #ifndef UFFD_FEATURE_WP_ASYNC
+diff --git a/dlls/ntdll/unix/virtual.c b/dlls/ntdll/unix/virtual.c
+index 963ebd279e2..f37ee451774 100644
+--- a/dlls/ntdll/unix/virtual.c
++++ b/dlls/ntdll/unix/virtual.c
+@@ -406,6 +406,9 @@ static void kernel_writewatch_init(void)
+ {
+     struct uffdio_api uffdio_api;
+ 
++    /* bisa dimatikan lewat env bila userfaultfd bermasalah/diblokir di perangkat tertentu */
++    if (getenv( "WINE_DISABLE_KERNEL_WRITEWATCH" )) return;
++
+     uffd_fd = syscall( __NR_userfaultfd, O_CLOEXEC | O_NONBLOCK | UFFD_USER_MODE_ONLY );
+     if (uffd_fd == -1)
+     {

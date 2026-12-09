@@ -1,0 +1,12 @@
+diff --git a/dlls/winebus.sys/bus_udev.c b/dlls/winebus.sys/bus_udev.c
+index b9835fc2bb4..e8321ebef4c 100644
+--- a/dlls/winebus.sys/bus_udev.c
++++ b/dlls/winebus.sys/bus_udev.c
+@@ -1811,6 +1811,7 @@ static void maybe_add_devnode(const char *base, const char *dir, const char *sub
+     TRACE("Adding device for %s\n", syspath);
+     udev_add_device(dev, fd);
+     udev_device_unref(dev);
++    free(syspath);
+     return;
+ 
+ error:

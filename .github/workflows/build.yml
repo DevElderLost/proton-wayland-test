@@ -1,4 +1,4 @@
-name: Build Proton arm64ec (.wcp)
+name: Build Proton (.wcp)
 
 on:
   workflow_dispatch:
@@ -9,11 +9,21 @@ on:
       version_code:
         description: "versionCode (integer)"
         default: "1"
+      proton_series:
+        description: "Seri Proton (menentukan patch, branch default, dan prefixPack bawaan)"
+        type: choice
+        options: ["11", "10", "9"]
+        default: "11"
+      build_mode:
+        description: "Mode build (biasa = x86_64, hanya Proton 10/11)"
+        type: choice
+        options: ["arm64ec", "biasa"]
+        default: "arm64ec"
       source_repo:
         description: "Repo Wine/Proton (fork bionic)"
-        default: "https://github.com/GameNative/proton-wine.git"
+        default: "https://github.com/DevElderLost/proton-wine-test.git"
       source_ref:
-        description: "Branch/tag/commit (kosong = default branch)"
+        description: "Branch/tag/commit (kosong = 9: proton_9.0_arm64ec_add_steam, 10: proton_10.0, 11: proton_11.0-3)"
         default: ""
       android_sdk:
         description: "Android API level"
@@ -39,7 +49,7 @@ on:
         type: boolean
         default: true
       prefix_pack_source:
-        description: "URL prefixPack.txz atau .wcp yang berisi prefixPack.txz"
+        description: "Kosong = prefixPack bawaan repo (Proton 10/11). Atau URL prefixPack.txz / .wcp"
         default: ""
       publish_release:
         description: "Upload ke GitHub Release"
@@ -56,6 +66,8 @@ jobs:
     env:
       PROTON_VERSION: ${{ inputs.proton_version }}
       VERSION_CODE: ${{ inputs.version_code }}
+      PROTON_SERIES: ${{ inputs.proton_series }}
+      BUILD_MODE: ${{ inputs.build_mode }}
       SOURCE_REPO: ${{ inputs.source_repo }}
       SOURCE_REF: ${{ inputs.source_ref }}
       ANDROID_SDK: ${{ inputs.android_sdk }}
@@ -74,22 +86,25 @@ jobs:
             toolchains
             work/dl
             .ccache
-          key: toolchains-${{ inputs.android_sdk }}-${{ hashFiles('config/build.env') }}
+          key: toolchains-${{ inputs.build_mode }}-${{ inputs.android_sdk }}-${{ hashFiles('config/build.env') }}
       - uses: actions/cache@v4
         with:
-          path: work/deps-prefix
-          key: deps-${{ inputs.android_sdk }}-${{ inputs.enable_x11 }}-${{ hashFiles('scripts/build-deps.sh') }}
+          path: |
+            work/deps-prefix
+            work/deps-prefix-biasa
+          key: deps-${{ inputs.build_mode }}-${{ inputs.android_sdk }}-${{ inputs.enable_x11 }}-${{ hashFiles('scripts/build-deps.sh') }}
       - name: Build
         run: ./build.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: proton-${{ inputs.proton_version }}-arm64ec
+          name: proton-${{ inputs.proton_version }}-${{ inputs.build_mode == 'biasa' && 'x86_64' || 'arm64ec' }}
           path: out/*
       - name: Release
         if: ${{ inputs.publish_release }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "proton-${PROTON_VERSION}-arm64ec-${VERSION_CODE}" out/* \
-            --title "Proton ${PROTON_VERSION} arm64ec + winewayland" \
-            --notes "Proton ${PROTON_VERSION} (arm64ec, bionic) dengan winewayland.drv. Source: ${SOURCE_REPO} ${SOURCE_REF}"
+          LABEL=arm64ec; [ "${BUILD_MODE}" = biasa ] && LABEL=x86_64
+          gh release create "proton-${PROTON_VERSION}-${LABEL}-${VERSION_CODE}" out/* \
+            --title "Proton ${PROTON_VERSION} ${LABEL} + winewayland" \
+            --notes "Proton ${PROTON_VERSION} (${LABEL}, bionic) dengan winewayland.drv. Source: ${SOURCE_REPO} ${SOURCE_REF}"

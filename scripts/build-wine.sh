@@ -9,7 +9,7 @@ SRC="$WORK/wine-src"; TOOLS="$WORK/wine-tools"; BLD="$WORK/wine-build"; STAGE="$
 
 # ---------- Source ----------
 if [ ! -d "$SRC/.git" ]; then
-  log "Clone $SOURCE_REPO ${SOURCE_REF:+($SOURCE_REF)}"
+  log "Clone $SOURCE_REPO ($SOURCE_REF) seri Proton $PROTON_SERIES, mode $BUILD_MODE"
   if [ -n "$SOURCE_REF" ]; then
     git clone --depth 1 --branch "$SOURCE_REF" "$SOURCE_REPO" "$SRC" 2>/dev/null \
       || { git clone "$SOURCE_REPO" "$SRC"; git -C "$SRC" checkout "$SOURCE_REF"; }
@@ -17,11 +17,8 @@ if [ ! -d "$SRC/.git" ]; then
     git clone --depth 1 "$SOURCE_REPO" "$SRC"
   fi
   git -C "$SRC" submodule update --init --recursive --depth 1 || true
-  # Set patch dipilih per versi source: patch Proton 11 tidak cocok untuk branch Proton 9 (dan sebaliknya).
-  # Override dengan PATCH_SET=proton-9|proton-11; default: ditebak dari SOURCE_REF (berisi "9.0" -> proton-9).
-  if [ -z "${PATCH_SET:-}" ]; then
-    case "$SOURCE_REF" in *9.0*|*proton_9*) PATCH_SET=proton-9 ;; *) PATCH_SET=proton-11 ;; esac
-  fi
+  # Set patch dipilih per seri source (PROTON_SERIES di common.sh): patches/proton-9, proton-10, proton-11.
+  # Override dengan PATCH_SET=proton-9|proton-10|proton-11.
   PATCH_DIR="$ROOT/patches/$PATCH_SET"; [ -d "$PATCH_DIR" ] || PATCH_DIR="$ROOT/patches"
   log "Set patch: ${PATCH_DIR#$ROOT/}"
   for p in "$PATCH_DIR"/*.patch; do
@@ -35,8 +32,7 @@ fi
 #  - hidclass.sys: antrean input kecil untuk perangkat Valve (Deck pad hidraw tidak tertunda ~125-250 ms)
 # Skrip idempoten dan memeriksa struktur source; bila tidak cocok, file tidak diubah (hidclass: kode keluar 3 = dilewati).
 if [ "${SOURCE_PATCH_HID:-1}" = "1" ]; then
-  DD_SET="${PATCH_SET:-}"
-  if [ -z "$DD_SET" ]; then case "${SOURCE_REF:-}" in *9.0*|*proton_9*) DD_SET=proton-9 ;; *) DD_SET=proton-11 ;; esac; fi
+  DD_SET="$PATCH_SET"
   # stub ARM64EC buatan winebuild Wine 9.0 ditolak lld 19 -> hanya source Proton 9 yang perlu --convert-stubs
   DD_FLAG=""; [ "$DD_SET" = "proton-9" ] && DD_FLAG="--convert-stubs"
   log "Patch source input (set $DD_SET): setupapi/cfgmgr32 ${DD_FLAG:+($DD_FLAG)}"
@@ -236,6 +232,7 @@ export PKG_CONFIG_LIBDIR="$DEPS/lib/pkgconfig:$DEPS/share/pkgconfig${EXTRA_SYSRO
 unset PKG_CONFIG_PATH
 command -v pkg-config >/dev/null || die "pkg-config host tidak ada (apt: pkg-config)"
 export PKG_CONFIG=pkg-config   # tanpa ini configure cross mencari aarch64-linux-android-pkg-config saja
+ARCH_CFLAGS=""; [ "$BUILD_MODE" = biasa ] && ARCH_CFLAGS="-march=x86-64 -mtune=generic -DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES"
 CCP=""; command -v ccache >/dev/null && CCP="ccache "
 CC_T="${CCP}$NDK_BIN/${TRIPLE}${SDK}-clang"
 INC="-I$DEPS/include${EXTRA_SYSROOT:+ -I$EXTRA_SYSROOT/include}"
@@ -265,13 +262,13 @@ AUDIO_OPTS=(--without-alsa --without-pulse); [ "${ENABLE_AUDIO:-1}" = "1" ] && A
 # GAGAL bila SDL.h tidak ditemukan.
 SDL_OPTS=(); [ "${ENABLE_SDL_BUS:-1}" = "1" ] && SDL_OPTS=(--with-sdl "ac_cv_lib_soname_SDL2=${SDL_SONAME:-libSDL2-2.0.so}")
 if [ ! -f "$BLD/Makefile" ]; then
-  log "Configure (arm64ec,aarch64,i386 + winewayland.drv)"
+  log "Configure ($WIN_ARCHS, mode $BUILD_MODE + winewayland.drv)"
   rm -rf "$BLD"; mkdir -p "$BLD"
   ( cd "$BLD"
     run_heal "$SRC/configure" \
       --host="$TRIPLE" --prefix=/ \
       --with-wine-tools="$TOOLS" \
-      --enable-archs=arm64ec,aarch64,i386 \
+      --enable-archs="$WIN_ARCHS" \
       --disable-tests --disable-amd_ags_x64 --disable-wineandroid_drv \
       --with-wayland --with-freetype \
       "${UDEV_OPTS[@]}" \
@@ -280,7 +277,7 @@ if [ ! -f "$BLD/Makefile" ]; then
       --without-oss "${AUDIO_OPTS[@]}" --without-cups --without-sane --without-gphoto \
       --without-v4l2 --without-usb --without-krb5 --without-capi --without-pcap \
       CC="$CC_T" CXX="${CCP}$NDK_BIN/${TRIPLE}${SDK}-clang++" \
-      CFLAGS="-O2 -g0 -fPIC $INC" CPPFLAGS="$INC" \
+      CFLAGS="-O2 -g0 -fPIC $ARCH_CFLAGS $INC" CPPFLAGS="$INC" \
       LDFLAGS="$LIB -Wl,-z,max-page-size=16384" \
       CROSSCFLAGS="-O2 -g0 -Wno-incompatible-pointer-types -Wno-int-conversion -Wno-implicit-function-declaration" \
       CROSSLDFLAGS="-rtlib=compiler-rt" )
@@ -319,26 +316,27 @@ make -C "$BLD" install DESTDIR="$STAGE"
 # <opt>/share (satu tingkat terlalu tinggi) -> "err:environ:read_nls_file failed to load locale.nls".
 # Winlator memanggil <opt>/proton-x/bin/wine dan membaca lib/, jadi cukup beri symlink di akar paket.
 A="$STAGE"
-if [ -d "$STAGE/arm64-v8a" ]; then
-  A="$STAGE/arm64-v8a"
-  log "Pertahankan arm64-v8a/{bin,lib}; tambah symlink bin, lib di akar paket"
-  ln -sfn arm64-v8a/bin "$STAGE/bin"
-  ln -sfn arm64-v8a/lib "$STAGE/lib"
+ABI_FOUND=""; for _d in "$ABI_DIR" arm64-v8a x86_64; do [ -d "$STAGE/$_d/lib" ] && { ABI_FOUND="$_d"; break; }; done
+if [ -n "$ABI_FOUND" ]; then
+  A="$STAGE/$ABI_FOUND"
+  log "Pertahankan $ABI_FOUND/{bin,lib}; tambah symlink bin, lib di akar paket"
+  ln -sfn "$ABI_FOUND/bin" "$STAGE/bin"
+  ln -sfn "$ABI_FOUND/lib" "$STAGE/lib"
 fi
 # Layout loader beda per set source:
-#   - Proton 11: loader ada di lib/wine/aarch64-unix/ (bersebelahan dengan ntdll.so). bin/wine harus SYMLINK ke sana
+#   - Proton 11: loader ada di lib/wine/aarch64-unix (x86_64-unix di mode biasa)/ (bersebelahan dengan ntdll.so). bin/wine harus SYMLINK ke sana
 #     supaya /proc/self/exe menunjuk ke folder itu; salinan di bin/ akan mencari bin/ntdll.so dan gagal.
 #   - Proton 9 (proton_9.0_arm64ec_add_steam): `make install` memasang loader langsung sebagai bin/wine dan
 #     bin/wine-preloader (file asli), tanpa salinan di lib/wine/aarch64-unix/. Itu layout Wine standar, jadi dibiarkan.
 for f in wine wine-preloader; do
-  if [ ! -e "$A/bin/$f" ] && [ -f "$A/lib/wine/aarch64-unix/$f" ]; then
-    log "Symlink bin/$f -> ../lib/wine/aarch64-unix/$f"
-    ln -s "../lib/wine/aarch64-unix/$f" "$A/bin/$f"
+  if [ ! -e "$A/bin/$f" ] && [ -f "$A/lib/wine/${UNIX_ARCH}-unix/$f" ]; then
+    log "Symlink bin/$f -> ../lib/wine/${UNIX_ARCH}-unix/$f"
+    ln -s "../lib/wine/${UNIX_ARCH}-unix/$f" "$A/bin/$f"
   fi
 done
-[ -f "$A/lib/wine/aarch64-unix/wine" ] || [ -f "$A/bin/wine" ] \
-  || die "loader wine tidak ada di stage (dicari di bin/wine dan lib/wine/aarch64-unix/wine)"
-[ -f "$A/lib/wine/aarch64-unix/ntdll.so" ] || die "lib/wine/aarch64-unix/ntdll.so tidak ada di stage"
+[ -f "$A/lib/wine/${UNIX_ARCH}-unix/wine" ] || [ -f "$A/bin/wine" ] \
+  || die "loader wine tidak ada di stage (dicari di bin/wine dan lib/wine/${UNIX_ARCH}-unix/wine)"
+[ -f "$A/lib/wine/${UNIX_ARCH}-unix/ntdll.so" ] || die "lib/wine/${UNIX_ARCH}-unix/ntdll.so tidak ada di stage"
 [ -d "$STAGE/share/wine/nls" ] || die "share/wine/nls tidak ada di stage (Wine butuh locale.nls)"
 BROKEN="$(find "$A/bin" -xtype l 2>/dev/null)"
 [ -z "$BROKEN" ] || die "Symlink putus di bin/: $(echo "$BROKEN" | tr '\n' ' ')"
@@ -349,5 +347,5 @@ rm -rf "$STAGE/include" "$STAGE/share/man" "$STAGE/share/applications"
 find "$STAGE" -name 'winewayland*' | sort
 find "$STAGE" -name 'winewayland.drv' | grep -q . || die "winewayland.drv tidak ditemukan di hasil install"
 log "Strip sisi unix"
-find "$A/bin" "$A/lib/wine/aarch64-unix" -type f -exec "$NDK_BIN/llvm-strip" --strip-unneeded {} + 2>/dev/null || true
+find "$A/bin" "$A/lib/wine/${UNIX_ARCH}-unix" -type f -exec "$NDK_BIN/llvm-strip" --strip-unneeded {} + 2>/dev/null || true
 log "Wine selesai -> $STAGE"
