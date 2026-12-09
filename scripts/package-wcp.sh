@@ -245,6 +245,8 @@ profile = {
     "versionName": os.environ["PROTON_VERSION"] + "-" + os.environ["ARCH_LABEL"],
     "versionCode": int(os.environ["VERSION_CODE"]),
     "description": os.environ["DESCRIPTION"],
+    # Winlator ContentsManager.readProfile memakai getJSONArray("files") -> WAJIB ada, kalau tidak ERROR_BADPROFILE
+    "files": [],
     "wine": wine,
 }
 json.dump(profile, open(os.path.join(stage, "profile.json"), "w"), indent=2)
