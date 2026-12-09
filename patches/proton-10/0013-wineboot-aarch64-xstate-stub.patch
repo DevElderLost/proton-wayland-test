@@ -1,0 +1,15 @@
+diff --git a/programs/wineboot/wineboot.c b/programs/wineboot/wineboot.c
+index 636b6d7..8efb8cb 100644
+--- a/programs/wineboot/wineboot.c
++++ b/programs/wineboot/wineboot.c
+@@ -380,6 +380,10 @@ static UINT64 read_tsc_frequency(void)
+ 
+ #elif defined(__aarch64__)
+ 
++static void initialize_xstate_features(struct _KUSER_SHARED_DATA *data)
++{
++}
++
+ static UINT64 read_tsc_frequency(void)
+ {
+     UINT64 tsc_frequency;
