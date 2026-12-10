@@ -1,0 +1,26 @@
+diff --git a/dlls/winewayland.drv/window.c b/dlls/winewayland.drv/window.c
+index 8933ed85e63..aea78d799ca 100644
+--- a/dlls/winewayland.drv/window.c
++++ b/dlls/winewayland.drv/window.c
+@@ -522,6 +522,21 @@ void WAYLAND_WindowPosChanged(HWND hwnd, HWND insert_after, HWND owner_hint, UIN
+     toplevel_data = toplevel && toplevel != hwnd ? wayland_win_data_get_nolock(toplevel) : NULL;
+     toplevel_surface = toplevel_data ? toplevel_data->wayland_surface : NULL;
+ 
++    /* Compositor DroidDeck hanya melakukan hit-test pointer di dalam batas toplevel. Window unmanaged
++     * (menu Start/submenu, tooltip) yang keluar dari batas toplevel pemiliknya (mis. menu Start di atas
++     * taskbar 1280x20) tidak akan pernah menerima pointer enter/motion bila dijadikan subsurface, sehingga
++     * item menu tidak bereaksi saat di-hover. Beri window seperti itu xdg_toplevel sendiri (seperti
++     * perilaku Proton 9); posisinya dilaporkan lewat banner_desktop_v1. */
++    if (!managed && toplevel_surface && toplevel_data &&
++        (new_rects->window.left < toplevel_data->rects.window.left ||
++         new_rects->window.top < toplevel_data->rects.window.top ||
++         new_rects->window.right > toplevel_data->rects.window.right ||
++         new_rects->window.bottom > toplevel_data->rects.window.bottom))
++    {
++        TRACE("hwnd %p outside toplevel %p bounds, using own toplevel\n", hwnd, toplevel);
++        toplevel_surface = NULL;
++    }
++
+     data->rects = *new_rects;
+     data->is_fullscreen = fullscreen;
+     data->managed = managed;
