@@ -276,6 +276,7 @@ if [ ! -f "$BLD/Makefile" ]; then
       "${X_OPTS[@]}" \
       --without-oss "${AUDIO_OPTS[@]}" --without-cups --without-sane --without-gphoto \
       --without-v4l2 --without-usb --without-krb5 --without-capi --without-pcap \
+      ac_cv_func_epoll_pwait2=no \
       CC="$CC_T" CXX="${CCP}$NDK_BIN/${TRIPLE}${SDK}-clang++" \
       CFLAGS="-O2 -g0 -fPIC $ARCH_CFLAGS $INC" CPPFLAGS="$INC" \
       LDFLAGS="$LIB -Wl,-z,max-page-size=16384" \
@@ -283,6 +284,13 @@ if [ ! -f "$BLD/Makefile" ]; then
       CROSSLDFLAGS="-rtlib=compiler-rt" )
   grep -E 'winewayland|WAYLAND|XKBCOMMON' "$BLD/config.log" | head -n 20 || true
   grep -q 'winewayland.drv' "$BLD/Makefile" || { diag_wayland; diag_configure_error "Wayland development files not found"; die "winewayland.drv tidak ikut dikonfigurasi (cek wayland/xkbcommon di config.log)"; }
+fi
+
+# epoll_pwait2 hanya ada di libc Android 15 (API 35). Dengan ANDROID_SDK=35 configure menemukannya, wineserver di-link ke
+# simbol itu, dan di Android lama gagal start: 'CANNOT LINK EXECUTABLE .../wineserver: cannot locate symbol "epoll_pwait2"'.
+# Dipaksa mati lewat ac_cv_func_epoll_pwait2=no di atas; cek ini menggagalkan build lebih awal kalau masih terdefinisi.
+if grep -q '^#define HAVE_EPOLL_PWAIT2 1' "$BLD/include/config.h" 2>/dev/null; then
+  die "HAVE_EPOLL_PWAIT2 masih terdefinisi di config.h (build lama): hapus $BLD lalu build ulang"
 fi
 
 if [ "${ENABLE_AUDIO:-1}" = "1" ]; then
@@ -346,6 +354,14 @@ rm -rf "$STAGE/include" "$STAGE/share/man" "$STAGE/share/applications"
 
 find "$STAGE" -name 'winewayland*' | sort
 find "$STAGE" -name 'winewayland.drv' | grep -q . || die "winewayland.drv tidak ditemukan di hasil install"
+# Cek pasca-install: simbol bionic yang baru (API > 28) tidak boleh dirujuk biner sisi unix inti.
+for f in "$A/bin/wineserver" "$A/lib/wine/${UNIX_ARCH}-unix/ntdll.so"; do
+  [ -e "$f" ] || continue
+  _und="$("$NDK_BIN/llvm-nm" -D --undefined-only "$f" 2>/dev/null || true)"
+  if grep -qw epoll_pwait2 <<<"$_und"; then
+    die "$(basename "$f") masih merujuk epoll_pwait2 (tidak ada di libc Android < 15)"
+  fi
+done
 log "Strip sisi unix"
 find "$A/bin" "$A/lib/wine/${UNIX_ARCH}-unix" -type f -exec "$NDK_BIN/llvm-strip" --strip-unneeded {} + 2>/dev/null || true
 log "Wine selesai -> $STAGE"

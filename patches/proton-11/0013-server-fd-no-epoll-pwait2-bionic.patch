@@ -1,0 +1,18 @@
+diff --git a/server/fd.c b/server/fd.c
+index aa71e6d..0e99072 100644
+--- a/server/fd.c
++++ b/server/fd.c
+@@ -21,6 +21,13 @@
+ 
+ #include "config.h"
+ 
++/* bionic: epoll_pwait2 baru ada di libc Android 15 (API 35). Binary yang di-link ke simbol itu gagal dimuat di
++ * Android lama: 'CANNOT LINK EXECUTABLE wineserver: cannot locate symbol "epoll_pwait2"'. Fallback ENOSYS di
++ * main_loop_epoll() tidak membantu karena linker menolak sebelum main() jalan -> selalu pakai epoll_wait(). */
++#ifdef __ANDROID__
++# undef HAVE_EPOLL_PWAIT2
++#endif
++
+ #include <assert.h>
+ #include <dirent.h>
+ #include <errno.h>
