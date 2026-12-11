@@ -13,7 +13,7 @@
 # tetap jalan di HP tanpa /dev/dri (log kompositor: "this device gives apps no display (DRM) device").
 #
 # Hasil: $WORK/mesa-egl/out/lib/{libEGL.so.1,libGLESv2.so.2,libgallium-*.so,libdrm.so,libwayland-client.so,
-#        libwayland-egl.so,libffi.so} -> disalin package-wcp.sh ke lib/ paket.
+#        libwayland-egl.so,libffi.so,libandroid-support.so} -> disalin package-wcp.sh ke lib/ paket.
 # Mesa freedreno (kgsl) TIDAK dibangun: jalur EGL Wayland tanpa DRM node hanya ada untuk zink + kopper.
 source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
 
@@ -44,14 +44,14 @@ rm -rf "$ME"; mkdir -p "$ME" "$SYSROOT" "$ME/debs"; cd "$ME"
 
 log "Mesa EGL: paket Termux (libwayland, libdrm, libffi, wayland-scanner)"
 curl -fsSL --retry 5 "$TERMUX_REPO/dists/stable/main/binary-aarch64/Packages" -o Packages
-for p in libwayland libwayland-protocols libdrm libffi libwayland-cross-scanner; do
+for p in libwayland libwayland-protocols libdrm libffi libandroid-support libwayland-cross-scanner; do
   fn=$(awk -v P="$p" 'BEGIN{RS="";FS="\n"} {n="";f=""; for(i=1;i<=NF;i++){if($i~/^Package: /)n=substr($i,10); if($i~/^Filename: /)f=substr($i,11)} if(n==P){print f; exit}}' Packages)
   [ -n "$fn" ] || die "paket Termux $p tidak ada di indeks"
   curl -fsSL --retry 5 "$TERMUX_REPO/$fn" -o "debs/$p.deb"
   ( cd debs && rm -rf x && mkdir x && cd x && ar x "../$p.deb" && tar -xf data.tar.* -C "$SYSROOT" ) || die "gagal membuka $p.deb"
   echo "  $fn"
 done
-for f in libwayland-client.so libwayland-egl.so libdrm.so libffi.so; do
+for f in libwayland-client.so libwayland-egl.so libdrm.so libffi.so libandroid-support.so; do
   [ -e "$TPREFIX/lib/$f" ] || die "sysroot Termux tidak punya $f"
 done
 
@@ -150,8 +150,9 @@ cp -L "$L/libGLESv2.so" "$OUTD/lib/libGLESv2.so.2"
 cp -L "$L"/libgallium-*.so "$OUTD/lib/"
 patchelf --set-soname libEGL.so.1 "$OUTD/lib/libEGL.so.1"
 patchelf --set-soname libGLESv2.so.2 "$OUTD/lib/libGLESv2.so.2"
-# libwayland Termux (1.24) menggantikan salinan Wine (versi apt host): Mesa ditaut ke simbol 1.24.
-cp -L "$TPREFIX/lib/libwayland-client.so" "$TPREFIX/lib/libwayland-egl.so" "$TPREFIX/lib/libdrm.so" "$TPREFIX/lib/libffi.so" "$OUTD/lib/"
+# libandroid-support.so: dependensi libwayland-client/libwayland-egl Termux (shim fungsi libc yang tidak ada di bionic lama).
+# libwayland Termux (1.2x) menggantikan salinan Wine (versi apt host): Mesa ditaut ke simbol 1.24.
+cp -L "$TPREFIX/lib/libwayland-client.so" "$TPREFIX/lib/libwayland-egl.so" "$TPREFIX/lib/libdrm.so" "$TPREFIX/lib/libffi.so" "$TPREFIX/lib/libandroid-support.so" "$OUTD/lib/"
 READELF="$NDK_BIN/llvm-readelf"
 SYS=" libc.so libm.so libdl.so liblog.so libz.so libandroid.so "
 miss=()
