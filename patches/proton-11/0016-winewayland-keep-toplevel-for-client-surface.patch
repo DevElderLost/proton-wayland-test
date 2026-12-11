@@ -1,0 +1,35 @@
+Subject: [PATCH] winewayland: pertahankan toplevel untuk window tanpa window_surface (Vulkan/OpenGL)
+
+diff --git a/dlls/winewayland.drv/window.c b/dlls/winewayland.drv/window.c
+index 2c575b6..8f84674 100644
+--- a/dlls/winewayland.drv/window.c
++++ b/dlls/winewayland.drv/window.c
+@@ -549,7 +549,27 @@ void WAYLAND_WindowPosChanged(HWND hwnd, HWND insert_after, HWND owner_hint, UIN
+     data->is_fullscreen = fullscreen;
+     data->managed = managed;
+ 
+-    if (!surface)
++    if (!surface && toplevel == hwnd)
++    {
++        /* win32u tidak memberi window_surface untuk toplevel yang client area-nya
++         * dipakai client surface Vulkan/OpenGL (clip_clients, mis. setelah
++         * vkCreateWin32SurfaceKHR). Client wl_surface menjadi wl_subsurface dari
++         * wl_surface toplevel ini, jadi toplevel TIDAK boleh dihancurkan: tanpa
++         * induk, frame GPU tidak punya role dan compositor tidak menggambarnya
++         * (window ada di taskbar tetapi tidak tampil). Pertahankan xdg_toplevel;
++         * isinya diisi buffer dummy oleh ensure_window_surface_contents() saat
++         * client surface present. */
++        TRACE("hwnd %p has no window surface, keeping toplevel for client surface\n", hwnd);
++        if (wayland_win_data_create_wayland_surface(data, NULL))
++        {
++            if ((client = data->client_surface) && !NtUserIsWindowVisible(hwnd))
++                wayland_client_surface_attach(client, NULL);
++            wayland_win_data_update_wayland_state(data);
++            wayland_win_data_report_position(data);
++            wayland_surface_ensure_contents(data->wayland_surface);
++        }
++    }
++    else if (!surface)
+     {
+         if ((client = data->client_surface))
+         {
