@@ -130,6 +130,16 @@ command -v wayland-scanner >/dev/null || die "wayland-scanner Termux tidak ada d
 export CFLAGS="-Wno-error -Wno-deprecated-declarations -Wno-incompatible-pointer-types-discards-qualifiers -Wno-incompatible-pointer-types"
 export CXXFLAGS="$CFLAGS"
 log "Mesa EGL: meson (EGL wayland + zink, tanpa LLVM/GLX/GBM)"
+# libEGL.so.1 merujuk _mesa_glapi_tls_Dispatch (variabel TLS) yang harus diekspor libgallium. Di bionic simbol itu
+# tidak ditemukan saat dlopen ("cannot locate symbol ... referenced by libEGL.so.1"), meski API/strip sudah disamakan
+# dengan Banners-Turnip. Matikan ELF TLS glapi: dispatch pindah ke pthread_getspecific (sedikit lebih lambat) dan
+# tidak ada lagi simbol TLS lintas-library yang harus dicari linker bionic.
+ELF_TLS_OPT=()
+if grep -qs "'elf-tls'" meson.options meson_options.txt 2>/dev/null; then
+  ELF_TLS_OPT=(-Delf-tls=false); log "Mesa EGL: -Delf-tls=false"
+else
+  echo "PERINGATAN: opsi meson elf-tls tidak ada di Mesa ini; glapi tetap memakai ELF TLS"
+fi
 env -u CC -u CXX -u LDFLAGS -u CPPFLAGS -u PKG_CONFIG_LIBDIR meson setup build \
   --cross-file "$ME/cross.txt" --prefix /usr --libdir lib \
   -Dbuildtype=release -Dstrip=false -Db_ndebug=true \
@@ -137,7 +147,8 @@ env -u CC -u CXX -u LDFLAGS -u CPPFLAGS -u PKG_CONFIG_LIBDIR meson setup build \
   -Degl=enabled -Dopengl=true -Dgles1=disabled -Dgles2=enabled \
   -Dglx=disabled -Dgbm=disabled -Dglvnd=disabled -Dllvm=disabled \
   -Dxmlconfig=disabled -Dexpat=disabled -Dzstd=disabled -Dvalgrind=disabled \
-  -Dlibunwind=disabled -Dandroid-libbacktrace=disabled -Dvideo-codecs= -Dtools=
+  -Dlibunwind=disabled -Dandroid-libbacktrace=disabled -Dvideo-codecs= -Dtools= \
+  "${ELF_TLS_OPT[@]}"
 ninja -C build
 rm -rf "$ME/inst"; DESTDIR="$ME/inst" ninja -C build install
 
