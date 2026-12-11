@@ -277,6 +277,7 @@ if [ ! -f "$BLD/Makefile" ]; then
       --without-oss "${AUDIO_OPTS[@]}" --without-cups --without-sane --without-gphoto \
       --without-v4l2 --without-usb --without-krb5 --without-capi --without-pcap \
       ac_cv_func_epoll_pwait2=no \
+      ac_cv_lib_soname_EGL=libEGL.so.1 \
       CC="$CC_T" CXX="${CCP}$NDK_BIN/${TRIPLE}${SDK}-clang++" \
       CFLAGS="-O2 -g0 -fPIC $ARCH_CFLAGS $INC" CPPFLAGS="$INC" \
       LDFLAGS="$LIB -Wl,-z,max-page-size=16384" \
@@ -284,6 +285,17 @@ if [ ! -f "$BLD/Makefile" ]; then
       CROSSLDFLAGS="-rtlib=compiler-rt" )
   grep -E 'winewayland|WAYLAND|XKBCOMMON' "$BLD/config.log" | head -n 20 || true
   grep -q 'winewayland.drv' "$BLD/Makefile" || { diag_wayland; diag_configure_error "Wayland development files not found"; die "winewayland.drv tidak ikut dikonfigurasi (cek wayland/xkbcommon di config.log)"; }
+fi
+
+# OpenGL winewayland: win32u men-dlopen SONAME_LIBEGL. Tanpa preset, configure memakai libEGL.so dari NDK -> saat
+# runtime termuat EGL Android (/system/lib64) yang tidak punya EGL_PLATFORM_WAYLAND_KHR -> 0 pixel format -> program
+# OpenGL melihat "tidak ada OpenGL". libEGL.so.1 = Mesa EGL bundel (scripts/build-mesa-egl.sh).
+if [ "$PROTON_SERIES" != 9 ]; then
+  grep -q '^#define SONAME_LIBEGL "libEGL.so.1"' "$BLD/include/config.h" \
+    || die "SONAME_LIBEGL bukan libEGL.so.1 di config.h (build lama? hapus $BLD lalu build ulang)"
+  grep -q '^#define HAVE_LIBWAYLAND_EGL 1' "$BLD/include/config.h" \
+    || die "HAVE_LIBWAYLAND_EGL tidak terdefinisi: winewayland.drv dibangun tanpa OpenGL (cek wayland-egl di $DEPS)"
+  log "OpenGL winewayland: SONAME_LIBEGL=libEGL.so.1, wayland-egl ada"
 fi
 
 # epoll_pwait2 hanya ada di libc Android 15 (API 35). Dengan ANDROID_SDK=35 configure menemukannya, wineserver di-link ke

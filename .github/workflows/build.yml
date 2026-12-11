@@ -93,6 +93,10 @@ jobs:
             work/deps-prefix
             work/deps-prefix-biasa
           key: deps-${{ inputs.build_mode }}-${{ inputs.android_sdk }}-${{ inputs.enable_x11 }}-${{ hashFiles('scripts/build-deps.sh') }}
+      - uses: actions/cache@v4
+        with:
+          path: work/mesa-egl/out
+          key: mesa-egl-${{ inputs.android_sdk }}-${{ hashFiles('scripts/build-mesa-egl.sh') }}
       - name: Build
         run: ./build.sh
       - uses: actions/upload-artifact@v4

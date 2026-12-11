@@ -164,6 +164,17 @@ else
   log "winewayland.so tidak ada di stage; lewati bundling pustaka wayland"
 fi
 
+# Mesa EGL + Zink (scripts/build-mesa-egl.sh) -> OpenGL di winewayland.drv. libwayland-client.so/libffi.so Termux
+# menimpa salinan di atas karena Mesa ditaut ke libwayland 1.24 (ABI-nya superset versi yang dipakai winewayland).
+MESA_OUT="$WORK/mesa-egl/out/lib"
+if [ "$PROTON_SERIES" != 9 ] && [ "${ENABLE_MESA_EGL:-1}" = "1" ] && [ "$UNIX_ARCH" = aarch64 ]; then
+  [ -f "$MESA_OUT/libEGL.so.1" ] || die "Mesa EGL tidak ada di $MESA_OUT (jalankan scripts/build-mesa-egl.sh)"
+  for f in "$MESA_OUT"/*.so*; do cp -L "$f" "$STAGE/lib/"; chmod 755 "$STAGE/lib/$(basename "$f")"; done
+  # win32u.so men-dlopen libEGL.so.1: cari juga di lib/ paket bila LD_LIBRARY_PATH tidak memuatnya.
+  [ -f "$UNIX_DIR/win32u.so" ] && patchelf --set-rpath '$ORIGIN:$ORIGIN/../..' "$UNIX_DIR/win32u.so"
+  log "Mesa EGL dibundel: $(ls "$MESA_OUT" | tr '\n' ' ')"
+fi
+
 if [ "$ENABLE_X11" = "1" ] && [ "$BUNDLE_X11_LIBS" = "1" ]; then
   shopt -s nullglob
   bundle "$DEPS"/lib/libX*.so.[0-9] "$DEPS"/lib/libxcb*.so.[0-9] "$DEPS"/lib/libxcb*.so.[0-9][0-9]

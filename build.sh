@@ -26,4 +26,5 @@ done
 [ "$SKIP_SETUP" = 1 ] || bash scripts/setup-host.sh
 bash scripts/build-deps.sh
 bash scripts/build-wine.sh
+bash scripts/build-mesa-egl.sh
 bash scripts/package-wcp.sh
