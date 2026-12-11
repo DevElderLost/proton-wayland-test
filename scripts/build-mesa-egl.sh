@@ -69,6 +69,31 @@ cd mesa
 sed -i 's/^#if defined(__ANDROID__)$/#if 0 \/* Linux-style build on bionic *\//' src/util/detect_os.h
 sed -i '/^#elif\|^#if/s/DETECT_OS_ANDROID/defined(__ANDROID__)/' src/util/u_process.c
 grep -q "Linux-style build on bionic" src/util/detect_os.h || die "detect_os.h: guard __ANDROID__ tidak ditemukan"
+# vk_android_native_buffer.h meng-include <cutils/native_handle.h> (AOSP) bila __ANDROID__ terdefinisi, dan NDK
+# selalu mendefinisikannya -> "fatal error: 'cutils/native_handle.h' file not found" di libvulkan_util (dipakai Zink).
+# Build gaya Linux tidak memakai native buffer Android: matikan guard-nya (sama dengan resep Termux/Banners-Turnip).
+# Mesa yang guard-nya sudah VK_USE_PLATFORM_ANDROID_KHR (hanya untuk -Dplatforms=android) tidak perlu diubah.
+python3 - <<'PY' || die "vk_android_native_buffer.h: guard include cutils tidak bisa dimatikan"
+import re, sys
+p = 'include/vulkan/vk_android_native_buffer.h'
+lines = open(p).read().split('\n')
+inc = [i for i, l in enumerate(lines) if '#include <cutils/native_handle.h>' in l]
+if not inc:
+    print('vk_android_native_buffer.h: tidak meng-include cutils, tidak diubah'); sys.exit(0)
+i = inc[0] - 1
+while i >= 0 and not lines[i].lstrip().startswith('#if'):
+    i -= 1
+if i < 0:
+    sys.exit('vk_android_native_buffer.h: #include cutils tanpa #if pembungkus')
+guard = lines[i]
+if 'VK_USE_PLATFORM_ANDROID_KHR' in guard:
+    print('vk_android_native_buffer.h: guard %r hanya untuk -Dplatforms=android, tidak diubah' % guard.strip()); sys.exit(0)
+if 'ANDROID' not in guard:
+    sys.exit('vk_android_native_buffer.h: guard tak dikenal: %r' % guard)
+lines[i] = '#if 0 /* Linux-style build on bionic (was: %s) */' % guard.strip().replace('*/', '')
+open(p, 'w').write('\n'.join(lines))
+print('vk_android_native_buffer.h: %r -> #if 0' % guard.strip())
+PY
 # EGL Wayland tanpa DRM render node: zink + kopper pada perangkat Vulkan (anchor diperiksa skripnya sendiri).
 python3 ../egl_wayland_no_drm_node.py . || die "egl_wayland_no_drm_node.py tidak bisa diterapkan"
 # Zink: general layout mati untuk Turnip (artefak render di Adreno, sama dengan resep Termux/Banner).
