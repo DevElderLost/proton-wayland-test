@@ -24,7 +24,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
 
 MESA_COMMIT="${MESA_EGL_COMMIT:-7cda7850edd103ace21aac37d416d2fdf7a282e1}"   # = Banners-Turnip wayland mesa_hash.txt
 BT_COMMIT="${BANNERS_TURNIP_COMMIT:-0121416358dce37615bb3ff97e67980ce7baf353}" # branch wayland
-API=29; [ "${ANDROID_SDK:-28}" -gt 29 ] && API="$ANDROID_SDK"                 # reallocarray + ELF TLS butuh >= 29
+API=29   # reallocarray + ELF TLS (sama dengan Banners-Turnip). Jangan ikut ANDROID_SDK: API tinggi mengubah model TLS/ABI glapi
 ME="$WORK/mesa-egl"; OUTD="$ME/out"
 STAMP_ID="$MESA_COMMIT-$BT_COMMIT-$API-$(sha256sum "${BASH_SOURCE[0]}" | cut -c1-12)"
 if [ -f "$OUTD/.stamp" ] && [ "$(cat "$OUTD/.stamp")" = "$STAMP_ID" ]; then
@@ -132,7 +132,7 @@ export CXXFLAGS="$CFLAGS"
 log "Mesa EGL: meson (EGL wayland + zink, tanpa LLVM/GLX/GBM)"
 env -u CC -u CXX -u LDFLAGS -u CPPFLAGS -u PKG_CONFIG_LIBDIR meson setup build \
   --cross-file "$ME/cross.txt" --prefix /usr --libdir lib \
-  -Dbuildtype=release -Dstrip=true -Db_ndebug=true \
+  -Dbuildtype=release -Dstrip=false -Db_ndebug=true \
   -Dplatforms=wayland -Dgallium-drivers=zink -Dvulkan-drivers= \
   -Degl=enabled -Dopengl=true -Dgles1=disabled -Dgles2=enabled \
   -Dglx=disabled -Dgbm=disabled -Dglvnd=disabled -Dllvm=disabled \
@@ -153,6 +153,25 @@ patchelf --set-soname libGLESv2.so.2 "$OUTD/lib/libGLESv2.so.2"
 # libandroid-support.so: dependensi libwayland-client/libwayland-egl Termux (shim fungsi libc yang tidak ada di bionic lama).
 # libwayland Termux (1.2x) menggantikan salinan Wine (versi apt host): Mesa ditaut ke simbol 1.24.
 cp -L "$TPREFIX/lib/libwayland-client.so" "$TPREFIX/lib/libwayland-egl.so" "$TPREFIX/lib/libdrm.so" "$TPREFIX/lib/libffi.so" "$TPREFIX/lib/libandroid-support.so" "$OUTD/lib/"
+NM="$NDK_BIN/llvm-nm"
+# Simbol glapi/TLS: libEGL.so.1 harus menemukan _mesa_glapi_tls_* di libgallium (error runtime sebelumnya:
+# dlopen failed: cannot locate symbol "_mesa_glapi_tls_Dispatch" referenced by libEGL.so.1).
+log "Mesa EGL: simbol glapi/TLS"
+for f in "$OUTD"/lib/libEGL.so.1 "$OUTD"/lib/libGLESv2.so.2 "$OUTD"/lib/libgallium-*.so; do
+  echo "  $(basename "$f") [dynsym]: $("$NM" -D "$f" | awk '$2 ~ /^[A-Za-z]$/ && $3 ~ /glapi_tls|emutls_v._mesa/ {printf "%s%s ", $2, $3}')"
+done
+DEFS=$("$NM" -D --defined-only "$OUTD"/lib/libgallium-*.so | awk '{print $NF}' | sort -u)
+bad=()
+for f in "$OUTD"/lib/libEGL.so.1 "$OUTD"/lib/libGLESv2.so.2; do
+  for sym in $("$NM" -D --undefined-only "$f" | awk '{print $NF}' | grep -E '^(_mesa_|__emutls_v\._mesa|_glapi_)'); do
+    grep -qxF "$sym" <<<"$DEFS" || bad+=("$(basename "$f") -> $sym")
+  done
+done
+if [ "${#bad[@]}" -ne 0 ]; then
+  echo "  libgallium mengekspor (glapi): $(grep -E 'glapi|emutls' <<<"$DEFS" | tr '\n' ' ')"
+  echo "  libgallium simbol lokal (symtab): $("$NM" "$OUTD"/lib/libgallium-*.so 2>/dev/null | grep -E 'glapi_tls' | tr '\n' ' ')"
+  die "simbol Mesa tidak diekspor libgallium: ${bad[*]}"
+fi
 READELF="$NDK_BIN/llvm-readelf"
 SYS=" libc.so libm.so libdl.so liblog.so libz.so libandroid.so "
 miss=()
