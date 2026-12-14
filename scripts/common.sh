@@ -18,6 +18,16 @@ if [ -z "${PROTON_SERIES:-}" ]; then
     *) case "${PROTON_VERSION:-}" in 9.*) PROTON_SERIES=9 ;; 10.*) PROTON_SERIES=10 ;; *) PROTON_SERIES=11 ;; esac ;;
   esac
 fi
+SRC_SUFFIX=""
+case "${SOURCE_FLAVOR:=devlost}" in
+  devlost) ;;
+  ge)
+    PROTON_SERIES=11; PATCH_SET=ge-proton-11; SRC_SUFFIX="-$GE_REF"
+    : "${WCP_NAME:=$GE_REF-${BUILD_MODE:-arm64ec}}"
+    case "${DESCRIPTION:-}" in ""|"Proton arm64ec (bionic) + winewayland.drv") DESCRIPTION="$GE_REF (bionic) + winewayland.drv" ;; esac
+    export WCP_NAME DESCRIPTION ;;
+  *) echo "SOURCE_FLAVOR harus devlost atau ge (dapat: $SOURCE_FLAVOR)" >&2; exit 1 ;;
+esac
 case "$PROTON_SERIES" in 9|10|11) ;; *) echo "PROTON_SERIES harus 9, 10 atau 11 (dapat: $PROTON_SERIES)" >&2; exit 1 ;; esac
 if [ -z "${SOURCE_REF:-}" ]; then
   case "$PROTON_SERIES" in 9) SOURCE_REF=proton_9.0_arm64ec_add_steam ;; 10) SOURCE_REF=proton_10.0 ;; 11) SOURCE_REF=proton_11.0-3 ;; esac

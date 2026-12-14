@@ -3,20 +3,25 @@
 source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
 
 SDK="$ANDROID_SDK"
-SRC="$WORK/wine-src"; TOOLS="$WORK/wine-tools"; BLD="$WORK/wine-build"; STAGE="$WORK/stage"
+SRC="$WORK/wine-src$SRC_SUFFIX"; TOOLS="$WORK/wine-tools$SRC_SUFFIX"; BLD="$WORK/wine-build$SRC_SUFFIX"; STAGE="$WORK/stage"
 [ -x "$NDK_BIN/${TRIPLE}${SDK}-clang" ] || die "NDK belum terpasang"
 [ -d "$DEPS/lib/pkgconfig" ] || die "Jalankan scripts/build-deps.sh dulu"
 
 # ---------- Source ----------
 if [ ! -d "$SRC/.git" ]; then
-  log "Clone $SOURCE_REPO ($SOURCE_REF) seri Proton $PROTON_SERIES, mode $BUILD_MODE"
-  if [ -n "$SOURCE_REF" ]; then
-    git clone --depth 1 --branch "$SOURCE_REF" "$SOURCE_REPO" "$SRC" 2>/dev/null \
-      || { git clone "$SOURCE_REPO" "$SRC"; git -C "$SRC" checkout "$SOURCE_REF"; }
+  if [ "$SOURCE_FLAVOR" = ge ]; then
+    bash "$ROOT/scripts/prepare-ge.sh" "$SRC"
+    rm -rf "$BLD"
   else
-    git clone --depth 1 "$SOURCE_REPO" "$SRC"
+    log "Clone $SOURCE_REPO ($SOURCE_REF) seri Proton $PROTON_SERIES, mode $BUILD_MODE"
+    if [ -n "$SOURCE_REF" ]; then
+      git clone --depth 1 --branch "$SOURCE_REF" "$SOURCE_REPO" "$SRC" 2>/dev/null \
+        || { git clone "$SOURCE_REPO" "$SRC"; git -C "$SRC" checkout "$SOURCE_REF"; }
+    else
+      git clone --depth 1 "$SOURCE_REPO" "$SRC"
+    fi
+    git -C "$SRC" submodule update --init --recursive --depth 1 || true
   fi
-  git -C "$SRC" submodule update --init --recursive --depth 1 || true
   # Set patch dipilih per seri source (PROTON_SERIES di common.sh): patches/proton-9, proton-10, proton-11.
   # Override dengan PATCH_SET=proton-9|proton-10|proton-11.
   PATCH_DIR="$ROOT/patches/$PATCH_SET"; [ -d "$PATCH_DIR" ] || PATCH_DIR="$ROOT/patches"
@@ -261,6 +266,8 @@ AUDIO_OPTS=(--without-alsa --without-pulse); [ "${ENABLE_AUDIO:-1}" = "1" ] && A
 # SDL: hanya header (build-deps.sh); soname di-preset karena tidak ada libSDL2 untuk dites-link. --with-sdl membuat configure
 # GAGAL bila SDL.h tidak ditemukan.
 SDL_OPTS=(); [ "${ENABLE_SDL_BUS:-1}" = "1" ] && SDL_OPTS=(--with-sdl "ac_cv_lib_soname_SDL2=${SDL_SONAME:-libSDL2-2.0.so}")
+# Komponen GE yang butuh library desktop (OpenXR, PipeWire) tidak dibangun untuk Android
+GE_OPTS=(); [ "$SOURCE_FLAVOR" = ge ] && GE_OPTS=(--disable-wineopenxr --disable-winepipewire_drv)
 if [ ! -f "$BLD/Makefile" ]; then
   log "Configure ($WIN_ARCHS, mode $BUILD_MODE + winewayland.drv)"
   rm -rf "$BLD"; mkdir -p "$BLD"
@@ -270,6 +277,7 @@ if [ ! -f "$BLD/Makefile" ]; then
       --with-wine-tools="$TOOLS" \
       --enable-archs="$WIN_ARCHS" \
       --disable-tests --disable-amd_ags_x64 --disable-wineandroid_drv \
+      "${GE_OPTS[@]}" \
       --with-wayland --with-freetype \
       "${UDEV_OPTS[@]}" \
       "${SDL_OPTS[@]}" \

@@ -1,0 +1,16 @@
+diff --git a/dlls/winewayland.drv/wayland_keyboard.c b/dlls/winewayland.drv/wayland_keyboard.c
+index 5591e1560..b0f4d55f6 100644
+--- a/dlls/winewayland.drv/wayland_keyboard.c
++++ b/dlls/winewayland.drv/wayland_keyboard.c
+@@ -36,6 +36,11 @@
+ #include "wine/debug.h"
+ #include "wine/server.h"
+ 
++/* libxkbcommon < 1.8 tidak punya makro ini (deps memakai 1.7.0). */
++#ifndef XKB_VMOD_NAME_SCROLL
++#define XKB_VMOD_NAME_SCROLL "ScrollLock"
++#endif
++
+ WINE_DEFAULT_DEBUG_CHANNEL(keyboard);
+ WINE_DECLARE_DEBUG_CHANNEL(key);
+ WINE_DECLARE_DEBUG_CHANNEL(focus);

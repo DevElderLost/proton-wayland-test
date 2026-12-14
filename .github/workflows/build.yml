@@ -19,6 +19,14 @@ on:
         type: choice
         options: ["arm64ec", "biasa"]
         default: "arm64ec"
+      source_flavor:
+        description: "Source Wine (ge = GE-Proton, seri 11; source_repo/source_ref diabaikan)"
+        type: choice
+        options: ["devlost", "ge"]
+        default: "devlost"
+      ge_ref:
+        description: "Tag GE-Proton (hanya untuk source ge)"
+        default: "GE-Proton11-18"
       source_repo:
         description: "Repo Wine/Proton (fork bionic)"
         default: "https://github.com/DevElderLost/proton-wine-test.git"
@@ -68,6 +76,8 @@ jobs:
       VERSION_CODE: ${{ inputs.version_code }}
       PROTON_SERIES: ${{ inputs.proton_series }}
       BUILD_MODE: ${{ inputs.build_mode }}
+      SOURCE_FLAVOR: ${{ inputs.source_flavor }}
+      GE_REF: ${{ inputs.ge_ref }}
       SOURCE_REPO: ${{ inputs.source_repo }}
       SOURCE_REF: ${{ inputs.source_ref }}
       ANDROID_SDK: ${{ inputs.android_sdk }}
@@ -101,7 +111,7 @@ jobs:
         run: ./build.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: proton-${{ inputs.proton_version }}-${{ inputs.build_mode == 'biasa' && 'x86_64' || 'arm64ec' }}
+          name: proton-${{ inputs.source_flavor == 'ge' && inputs.ge_ref || inputs.proton_version }}-${{ inputs.build_mode == 'biasa' && 'x86_64' || 'arm64ec' }}
           path: out/*
       - name: Release
         if: ${{ inputs.publish_release }}
@@ -109,6 +119,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           LABEL=arm64ec; [ "${BUILD_MODE}" = biasa ] && LABEL=x86_64
-          gh release create "proton-${PROTON_VERSION}-${LABEL}-${VERSION_CODE}" out/* \
+          SRC_INFO="${SOURCE_REPO} ${SOURCE_REF}"; PREFIX="proton-${PROTON_VERSION}"
+          [ "${SOURCE_FLAVOR}" = ge ] && { SRC_INFO="${GE_REF}"; PREFIX="${GE_REF}"; }
+          gh release create "${PREFIX}-${LABEL}-${VERSION_CODE}" out/* \
             --title "Proton ${PROTON_VERSION} ${LABEL} + winewayland" \
-            --notes "Proton ${PROTON_VERSION} (${LABEL}, bionic) dengan winewayland.drv. Source: ${SOURCE_REPO} ${SOURCE_REF}"
+            --notes "Proton ${PROTON_VERSION} (${LABEL}, bionic) dengan winewayland.drv. Source: ${SRC_INFO}"

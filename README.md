@@ -38,6 +38,16 @@ Atau lewat GitHub Actions: tab **Actions → Build Proton arm64ec (.wcp) → Run
 - prefixPack bawaan dipasang sekali: `scripts/import-prefix.sh prefix_proton_11_dan_10.zip`, lalu commit folder `prefix/`.
   `PREFIX_PACK_SOURCE` yang diisi tetap menang atas prefixPack bawaan.
 
+## Source GE-Proton
+
+```bash
+./build.sh --source ge --ge-ref GE-Proton11-18 --version 11.0-18 --code 1
+```
+
+Di Actions: pilih `source_flavor = ge`. Patch tambahan diambil dari `patches/ge-proton-11/`.
+`wineopenxr`, `winepipewire` dan `lsteamclient` tidak dibangun. Patch 0015/0016 (winewayland) dari set
+`proton-11` tidak dipakai karena tidak cocok dengan winewayland GE.
+
 ## Mengatur versi
 
 | Variabel | Fungsi |
