@@ -1,0 +1,13 @@
+diff --git a/dlls/winedmo/Makefile.in b/dlls/winedmo/Makefile.in
+index 282213f..8441a1a 100644
+--- a/dlls/winedmo/Makefile.in
++++ b/dlls/winedmo/Makefile.in
+@@ -4,7 +4,7 @@ IMPORTLIB = winedmo
+ IMPORTS   = strmbase ole32 oleaut32 msdmo msvcrt user32 mfuuid urlmon
+ DELAYIMPORTS = mfplat mf
+ UNIX_CFLAGS  = $(FFMPEG_CFLAGS)
+-UNIX_LIBS    = $(FFMPEG_LIBS) -lswscale -lswresample $(PTHREAD_LIBS)
++UNIX_LIBS    = $(FFMPEG_LIBS) $(PTHREAD_LIBS)
+ EXTRADEFS = -D_WINEDMO
+ 
+ SOURCES = \
