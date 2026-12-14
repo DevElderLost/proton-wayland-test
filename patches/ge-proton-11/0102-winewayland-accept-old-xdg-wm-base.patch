@@ -1,0 +1,29 @@
+diff --git a/dlls/winewayland.drv/wayland.c b/dlls/winewayland.drv/wayland.c
+index 0ffb6c4..3336626 100644
+--- a/dlls/winewayland.drv/wayland.c
++++ b/dlls/winewayland.drv/wayland.c
+@@ -444,8 +444,8 @@ static void registry_handle_global(void *data, struct wl_registry *registry,
+     }
+     else if (strcmp(interface, "xdg_wm_base") == 0)
+     {
+-        /* Version 3 provides popup repositioning; version 6 adds suspension. */
+-        if (version < 3) return;
++        /* Version 3 provides popup repositioning; version 6 adds suspension.
++         * Both are optional: some Android compositors only offer version 1. */
+         process_wayland.xdg_wm_base =
+             wl_registry_bind(registry, id, &xdg_wm_base_interface, version < 6 ? version : 6);
+         xdg_wm_base_add_listener(process_wayland.xdg_wm_base, &xdg_wm_base_listener, NULL);
+diff --git a/dlls/winewayland.drv/wayland_surface.c b/dlls/winewayland.drv/wayland_surface.c
+index e2d1bca..b23df40 100644
+--- a/dlls/winewayland.drv/wayland_surface.c
++++ b/dlls/winewayland.drv/wayland_surface.c
+@@ -2000,6 +2000,9 @@ void wayland_surface_make_popup(struct wayland_surface *surface,
+         /* reposition the popup if needed */
+         if (EqualRect(&surface->current.rect, &rect)) return;
+ 
++        /* xdg_popup.reposition needs version 3; keep the popup where it is otherwise. */
++        if (xdg_popup_get_version(surface->xdg_popup) < XDG_POPUP_REPOSITION_SINCE_VERSION) return;
++
+         xdg_positioner = create_xdg_positioner(rect);
+         if (!xdg_positioner)
+         {
