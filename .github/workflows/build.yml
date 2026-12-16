@@ -57,7 +57,7 @@ on:
         type: boolean
         default: true
       prefix_pack_source:
-        description: "Kosong = prefixPack bawaan repo (Proton 10/11). Atau URL prefixPack.txz / .wcp"
+        description: "Kosong = prefixPack bawaan repo (Proton 9/10/11). Atau URL prefixPack.txz / .wcp"
         default: ""
       publish_release:
         description: "Upload ke GitHub Release"

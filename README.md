@@ -29,7 +29,7 @@ Atau lewat GitHub Actions: tab **Actions → Build Proton arm64ec (.wcp) → Run
 
 | Seri | Branch default (`DevElderLost/proton-wine-test`) | Patch | Mode | prefixPack |
 |---|---|---|---|---|
-| 9 | `proton_9.0_arm64ec_add_steam` | `patches/proton-9` | arm64ec | URL (`--prefix-pack`) |
+| 9 | `proton_9.0_arm64ec_add_steam` | `patches/proton-9` | arm64ec | `prefix/proton-9.0/prefixPack.txz` |
 | 10 | `proton_10.0` | `patches/proton-10` | arm64ec / biasa | `prefix/proton-10.0/prefixPack.txz` |
 | 11 | `proton_11.0-3` | `patches/proton-11` | arm64ec / biasa | `prefix/proton-11.0/prefixPack.txz` |
 
@@ -67,7 +67,7 @@ Default ada di `config/build.env`; bisa di-override lewat env, argumen `build.sh
   `scripts/build-deps.sh` dan dimasukkan ke `lib/` di dalam .wcp. Data keymap ikut di `share/X11/xkb`
   (set `XKB_CONFIG_ROOT=<wcp>/share/X11/xkb` bila perlu).
 - `winex11.drv` tetap dibangun (`ENABLE_X11=1`) karena Winlator bionic memakai X server.
-- `prefixPack.txz` tidak bisa dibuat di host x86 (butuh menjalankan Wine). Proton 10/11 memakai prefixPack bawaan repo; untuk seri lain isi `PREFIX_PACK_SOURCE`
+- `prefixPack.txz` tidak bisa dibuat di host x86 (butuh menjalankan Wine). Proton 9/10/11 memakai prefixPack bawaan repo; untuk mengganti, isi `PREFIX_PACK_SOURCE`
   dengan URL `prefixPack.txz` atau `.wcp` Proton lain yang sudah punya.
 - Audio: `winealsa.drv` dan `winepulse.drv` dibangun (`ENABLE_AUDIO=1`) memakai header host (`libasound2-dev`,
   `libpulse-dev`) dan stub link. `libasound.so.2` / `libpulse.so.0` bionic harus ada di imagefs Winlator saat runtime

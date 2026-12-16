@@ -236,7 +236,7 @@ if want wcp; then
     fi
     HAS_PREFIX=1
   elif [ -f "$ROOT/prefix/proton-$PROTON_SERIES.0/prefixPack.txz" ]; then
-    # prefixPack bawaan repo (Proton 10/11), tanpa URL. Isi lewat scripts/import-prefix.sh.
+    # prefixPack bawaan repo (Proton 9/10/11), tanpa URL.
     log "prefixPack bawaan repo: prefix/proton-$PROTON_SERIES.0/prefixPack.txz"
     cp "$ROOT/prefix/proton-$PROTON_SERIES.0/prefixPack.txz" "$STAGE/prefixPack.txz"
     HAS_PREFIX=1
