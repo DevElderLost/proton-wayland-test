@@ -268,6 +268,20 @@ AUDIO_OPTS=(--without-alsa --without-pulse); [ "${ENABLE_AUDIO:-1}" = "1" ] && A
 SDL_OPTS=(); [ "${ENABLE_SDL_BUS:-1}" = "1" ] && SDL_OPTS=(--with-sdl "ac_cv_lib_soname_SDL2=${SDL_SONAME:-libSDL2-2.0.so}")
 # Komponen GE yang butuh library desktop (OpenXR, PipeWire) tidak dibangun untuk Android
 GE_OPTS=(); [ "$SOURCE_FLAVOR" = ge ] && GE_OPTS=(--disable-wineopenxr --disable-winepipewire_drv)
+
+# winegstreamer.so (GStreamer) + winedmo.so (FFmpeg). Header dan stub link dari scripts/build-deps.sh; libgst*/libglib*/libav* sebenarnya
+# dimuat dari core bionic saat runtime (tidak dibundel). Proton 9 tidak punya winedmo (tanpa --with-ffmpeg).
+MEDIA_OPTS=()
+if [ "${ENABLE_MEDIA:-1}" = "1" ]; then
+  [ -f "$DEPS/lib/libgstreamer-1.0.so" ] && [ -f "$DEPS/lib/libgstgl-1.0.so" ] && [ -f "$DEPS/lib/libavformat.so" ] \
+    || die "header/stub GStreamer atau FFmpeg belum ada di $DEPS (jalankan scripts/build-deps.sh; cache deps lama? hapus work/deps-prefix*)"
+  MEDIA_OPTS=(--with-gstreamer)
+  [ "$PROTON_SERIES" = 9 ] || MEDIA_OPTS+=(--with-ffmpeg)
+  export GSTREAMER_CFLAGS="-I$DEPS/include/gstreamer-1.0 -I$DEPS/include/glib-2.0 -I$DEPS/lib/glib-2.0/include -I$DEPS/lib/gstreamer-1.0/include"
+  export GSTREAMER_LIBS="-L$DEPS/lib -lgstgl-1.0 -lgstapp-1.0 -lgstvideo-1.0 -lgstaudio-1.0 -lgsttag-1.0 -lgstbase-1.0 -lgstreamer-1.0 -lgobject-2.0 -lglib-2.0 -lgio-2.0"
+  export FFMPEG_CFLAGS="-I$DEPS/include"
+  export FFMPEG_LIBS="-L$DEPS/lib -lavutil -lavcodec -lavformat"
+fi
 if [ ! -f "$BLD/Makefile" ]; then
   log "Configure ($WIN_ARCHS, mode $BUILD_MODE + winewayland.drv)"
   rm -rf "$BLD"; mkdir -p "$BLD"
@@ -278,6 +292,7 @@ if [ ! -f "$BLD/Makefile" ]; then
       --enable-archs="$WIN_ARCHS" \
       --disable-tests --disable-amd_ags_x64 --disable-wineandroid_drv \
       "${GE_OPTS[@]}" \
+      "${MEDIA_OPTS[@]}" \
       --with-wayland --with-freetype \
       "${UDEV_OPTS[@]}" \
       "${SDL_OPTS[@]}" \
@@ -313,6 +328,15 @@ if grep -q '^#define HAVE_EPOLL_PWAIT2 1' "$BLD/include/config.h" 2>/dev/null; t
   die "HAVE_EPOLL_PWAIT2 masih terdefinisi di config.h (build lama): hapus $BLD lalu build ulang"
 fi
 
+if [ "${ENABLE_MEDIA:-1}" = "1" ]; then
+  grep -q 'dlls/winegstreamer' "$BLD/Makefile" || { grep -n -i -E 'gstreamer|glib|gst/gl' "$BLD/config.log" | tail -n 40; \
+    die "winegstreamer tidak ikut dikonfigurasi (cek header/stub GStreamer di $DEPS). Bila build lama: hapus $BLD lalu build ulang."; }
+  if [ "$PROTON_SERIES" != 9 ]; then
+    grep -q '^#define HAVE_FFMPEG 1' "$BLD/include/config.h" || { grep -n -i ffmpeg "$BLD/config.log" | tail -n 40; \
+      die "HAVE_FFMPEG tidak terdefinisi: winedmo tanpa FFmpeg (cek header/libav* di $DEPS). Bila build lama: hapus $BLD lalu build ulang."; }
+  fi
+  log "media: winegstreamer + winedmo ikut dikonfigurasi"
+fi
 if [ "${ENABLE_AUDIO:-1}" = "1" ]; then
   for m in winealsa.drv winepulse.drv; do
     grep -q "dlls/$m" "$BLD/Makefile" || { grep -n -i -E 'alsa|pulse' "$BLD/config.log" | tail -n 30; \
@@ -372,6 +396,16 @@ BROKEN="$(find "$A/bin" -xtype l 2>/dev/null)"
 [ -d "$STAGE/lib/wine" ] || die "Hasil install tidak punya lib/wine (isi stage: $(ls -A "$STAGE" | tr '\n' ' '))"
 rm -rf "$STAGE/include" "$STAGE/share/man" "$STAGE/share/applications"
 
+if [ "${ENABLE_MEDIA:-1}" = "1" ]; then
+  _mu="$A/lib/wine/${UNIX_ARCH}-unix"
+  [ -f "$_mu/winegstreamer.so" ] || die "winegstreamer.so tidak ada di hasil install ($_mu)"
+  if [ "$PROTON_SERIES" != 9 ] && [ ! -f "$_mu/winedmo.so" ]; then die "winedmo.so tidak ada di hasil install ($_mu)"; fi
+  for _m in winegstreamer.so winedmo.so; do
+    if [ -f "$_mu/$_m" ]; then
+      log "$_m NEEDED: $("$NDK_BIN/llvm-readelf" -d "$_mu/$_m" | grep NEEDED | sed 's/.*\[//;s/\]//' | tr '\n' ' ')"
+    fi
+  done
+fi
 find "$STAGE" -name 'winewayland*' | sort
 find "$STAGE" -name 'winewayland.drv' | grep -q . || die "winewayland.drv tidak ditemukan di hasil install"
 # Cek pasca-install: simbol bionic yang baru (API > 28) tidak boleh dirujuk biner sisi unix inti.

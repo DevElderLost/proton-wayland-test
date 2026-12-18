@@ -10,7 +10,8 @@ $SUDO apt-get install -y --no-install-recommends \
   build-essential git curl wget unzip xz-utils zstd ca-certificates pkg-config \
   flex bison gettext gperf autoconf automake libtool m4 perl python3 python3-pip \
   meson ninja-build cmake ccache jq patchelf binutils libwayland-dev libwayland-bin wayland-protocols xkb-data libfreetype-dev \
-  libasound2-dev libpulse-dev
+  libasound2-dev libpulse-dev \
+  libglib2.0-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libgstreamer-gl1.0-0 libgl-dev
 
 mkdir -p "$TOOLCHAINS"
 if [ ! -d "$NDK_HOME" ]; then

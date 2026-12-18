@@ -214,4 +214,75 @@ Cflags: -I\${includedir}
 PCEOF
   touch "$STAMP/audio-stubs"
 fi
+# ---------- Media: FFmpeg (winedmo.so) + GStreamer/glib (winegstreamer.so) ----------
+# Hanya untuk HEADER dan LINK. Library sebenarnya (libavcodec.so.61, libgstreamer-1.0.so.0 1.26.x, glib 2.84, dst.) dimuat dari
+# core bionic tiny_computer / imagefs saat runtime dan TIDAK ikut dibundel ke .wcp. Matikan: ENABLE_MEDIA=0.
+# FFMPEG_VERSION harus satu seri dengan libav* di runtime (7.1.x = libavcodec.so.61, libavformat.so.61, libavutil.so.59).
+if [ "${ENABLE_MEDIA:-1}" = "1" ]; then
+  FFV="${FFMPEG_VERSION:-7.1.1}"
+  if [ ! -f "$STAMP/ffmpeg-$FFV" ] || [ ! -f "$DEPS/lib/libavformat.so" ]; then
+    log "deps: FFmpeg $FFV (shared, minimal, hanya untuk link winedmo)"
+    FSRC="$(fetch "https://ffmpeg.org/releases/ffmpeg-$FFV.tar.xz")"
+    rm -rf "$WORK/deps-build/ffmpeg"; mkdir -p "$WORK/deps-build/ffmpeg"
+    ( cd "$WORK/deps-build/ffmpeg"
+      env -u CFLAGS -u CPPFLAGS -u LDFLAGS \
+      "$FSRC/configure" --prefix="$DEPS" --enable-cross-compile --target-os=linux --arch="$UNIX_ARCH" --disable-symver \
+        --cc="$CC_T" --cxx="$NDK_BIN/${TRIPLE}${SDK}-clang++" --ar="$AR" --ranlib="$RANLIB" --nm="$NM" --strip="$STRIP" \
+        --sysroot="$NDK_BIN/../sysroot" --extra-ldflags="-Wl,-z,max-page-size=16384" \
+        --enable-shared --disable-static --enable-pic --disable-everything --disable-autodetect \
+        --disable-programs --disable-doc --disable-avdevice --disable-avfilter --disable-swscale \
+        --disable-network --disable-asm
+      make -j"$JOBS"; make install )
+    for _l in libavutil libavcodec libavformat; do
+      [ -f "$DEPS/lib/$_l.so" ] || die "$_l.so tidak terbentuk di $DEPS/lib (build FFmpeg gagal)"
+      log "FFmpeg $_l: $("$NDK_BIN/llvm-readelf" -d "$DEPS/lib/$_l.so" | grep -o 'SONAME.*' | head -n1)"
+    done
+    touch "$STAMP/ffmpeg-$FFV"
+  fi
+
+  # GStreamer + glib: header dari paket apt host (API netral arsitektur; glibconfig.h dan gstglconfig.h sama-sama LP64 little-endian),
+  # library di-link lewat stub ber-SONAME sama (tanpa versioning simbol), persis pola stub libasound/libpulse di atas.
+  if [ ! -f "$STAMP/media-gst" ] || [ ! -f "$DEPS/lib/libgstreamer-1.0.so" ] || [ ! -f "$DEPS/lib/libgstgl-1.0.so" ]; then
+    log "deps: header + stub link GStreamer/glib (winegstreamer)"
+    [ -f /usr/include/glib-2.0/glib.h ] || die "glib.h host tidak ada (apt: libglib2.0-dev)"
+    [ -f /usr/include/gstreamer-1.0/gst/gst.h ] || die "gst/gst.h host tidak ada (apt: libgstreamer1.0-dev)"
+    [ -f /usr/include/gstreamer-1.0/gst/gl/gl.h ] || die "gst/gl/gl.h host tidak ada (apt: libgstreamer-plugins-base1.0-dev)"
+    _gc="$(find /usr/lib -path '*/glib-2.0/include/glibconfig.h' 2>/dev/null | head -n1)"
+    _gi="$(find /usr/lib -type d -path '*/gstreamer-1.0/include' 2>/dev/null | head -n1)"
+    [ -n "$_gc" ] || die "glibconfig.h host tidak ditemukan (apt: libglib2.0-dev)"
+    [ -n "$_gi" ] && [ -f "$_gi/gst/gstconfig.h" ] || die "gst/gstconfig.h host tidak ditemukan (apt: libgstreamer1.0-dev)"
+    rm -rf "$DEPS/include/glib-2.0" "$DEPS/include/gstreamer-1.0" "$DEPS/lib/glib-2.0" "$DEPS/lib/gstreamer-1.0"
+    cp -rL /usr/include/glib-2.0 /usr/include/gstreamer-1.0 "$DEPS/include/"
+    mkdir -p "$DEPS/lib/glib-2.0/include"
+    cp -L "$_gc" "$DEPS/lib/glib-2.0/include/"
+    cp -rL "$_gi" "$DEPS/lib/gstreamer-1.0-include.tmp"
+    mkdir -p "$DEPS/lib/gstreamer-1.0"; mv "$DEPS/lib/gstreamer-1.0-include.tmp" "$DEPS/lib/gstreamer-1.0/include"
+    if [ -d /usr/include/GL ]; then rm -rf "$DEPS/include/GL"; cp -rL /usr/include/GL "$DEPS/include/"; fi
+    # gstglconfig.h milik host mengaktifkan GLX/X11/Wayland/DMABUF dan OpenGL desktop; target Android hanya punya GLES + EGL
+    # (header GLES2/GLES3/EGL sudah ada di NDK). Yang dipakai winegstreamer hanya GstGLDisplay.
+    _glc="$DEPS/lib/gstreamer-1.0/include/gst/gl/gstglconfig.h"
+    if [ -f "$_glc" ]; then
+      sed -i -E 's/^(#[[:space:]]*define[[:space:]]+GST_GL_HAVE_(OPENGL|OPENGL3|WINDOW_X11|WINDOW_WAYLAND|WINDOW_GBM|WINDOW_VIV_FB|WINDOW_COCOA|WINDOW_EAGL|WINDOW_WIN32|PLATFORM_GLX|PLATFORM_WGL|PLATFORM_CGL|PLATFORM_EAGL|DMABUF|GLES3EXT3_H)[[:space:]]+)1/\10/' "$_glc"
+      log "gstglconfig.h: $(grep -E '^#[[:space:]]*define[[:space:]]+GST_GL_HAVE_' "$_glc" | awk '{print $2"="$3}' | tr '\n' ' ')"
+    fi
+    host_so2() { local f; for f in /usr/lib/*/"$1" /usr/lib/"$1" /lib/*/"$1"; do [ -e "$f" ] && { echo "$f"; return 0; }; done; return 1; }
+    mkstub_all() { # nama-berkas soname nama-lib-host (semua simbol terdefinisi di lib host)
+      local out=$1 soname=$2 host c syms
+      host="$(host_so2 "$3")" || die "$3 host tidak ada (apt: libglib2.0-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libgstreamer-gl1.0-0)"
+      c="$WORK/deps-build/$out.stub.c"; syms="$WORK/deps-build/$out.syms"
+      nm -D --defined-only "$host" | awk 'NF==3 && $2 ~ /^[TWDBRVi]$/ {print $2, $3}' | sed 's/@.*//' \
+        | grep -v -E ' (_init|_fini|_end|_edata|__bss_start)$' | sort -u -k2,2 > "$syms"
+      [ -s "$syms" ] || die "tidak ada simbol di $host"
+      while read -r t s; do
+        case "$t" in T|W|i) echo "void $s(void) {}" ;; *) echo "char $s[16];" ;; esac
+      done < "$syms" > "$c"
+      "$CC_T" -shared -fPIC -nostdlib -O0 -Wl,-soname,"$soname" -Wl,-z,max-page-size=16384 -o "$DEPS/lib/$out" "$c"
+      log "stub $out: $(wc -l < "$syms") simbol, SONAME $soname"
+    }
+    for _n in glib-2.0 gobject-2.0 gio-2.0 gstreamer-1.0 gstbase-1.0 gstapp-1.0 gstvideo-1.0 gstaudio-1.0 gsttag-1.0 gstgl-1.0; do
+      mkstub_all "lib$_n.so" "lib$_n.so.0" "lib$_n.so.0"
+    done
+    touch "$STAMP/media-gst"
+  fi
+fi
 log "Dependensi selesai -> $DEPS"
