@@ -24,11 +24,71 @@ export xorg_cv_malloc0_returns_null=yes
 [ -f "$DEPS/lib/libpthread.a" ] || printf '!<arch>\n' > "$DEPS/lib/libpthread.a"
 BUILD_TRIPLE="$(gcc -dumpmachine)"
 
+# Mirror cadangan: xorg.freedesktop.org kadang tidak bisa dijangkau dari runner CI (curl 28, timeout ~135 dtk x4).
+# Override lewat env, pisahkan dengan spasi. Tiap basis harus punya struktur sama (proto/ dan lib/).
+XORG_MIRRORS="${XORG_MIRRORS:-https://xorg.freedesktop.org/archive/individual https://www.x.org/releases/individual https://ftp.gwdg.de/pub/x11/x.org/pub/individual https://mirror.csclub.uwaterloo.ca/x.org/individual}"
+SAVANNAH_MIRRORS="${SAVANNAH_MIRRORS:-https://download.savannah.gnu.org/releases https://download-mirror.savannah.gnu.org/releases https://mirrors.sarata.com/non-gnu https://ftp.gnu.org/gnu}"
+
+# daftar kandidat URL (primer dulu, lalu mirror) untuk satu URL asli
+url_candidates() {
+  local url=$1 m rel
+  { echo "$url"
+  case "$url" in
+    https://xorg.freedesktop.org/archive/individual/*)
+      rel="${url#https://xorg.freedesktop.org/archive/individual/}"
+      for m in $XORG_MIRRORS; do echo "$m/$rel"; done ;;
+    https://download.savannah.gnu.org/releases/*)
+      rel="${url#https://download.savannah.gnu.org/releases/}"
+      for m in $SAVANNAH_MIRRORS; do echo "$m/$rel"; done ;;
+  esac; } | awk '!seen[$0]++'
+}
+
+# unduh satu berkas secara atomik (.part -> mv) dan validasi arsipnya; coba semua mirror
+# dl_file url tujuan
+dl_file() {
+  local url=$1 out=$2 u tries=0 ok=0
+  mkdir -p "$(dirname "$out")"
+  # berkas sisa dari run gagal (kosong/rusak) jangan dipakai
+  if [ -f "$out" ] && ! dl_valid "$out"; then rm -f "$out"; fi
+  [ -f "$out" ] && return 0
+  while [ "$tries" -lt 2 ] && [ "$ok" = 0 ]; do
+    tries=$((tries+1))
+    for u in $(url_candidates "$url"); do
+      log "unduh: $u"
+      rm -f "$out.part"
+      if curl -fSL --connect-timeout 20 --max-time 900 --retry 2 --retry-delay 3 --retry-all-errors \
+           -o "$out.part" "$u" && dl_valid "$out.part"; then
+        mv -f "$out.part" "$out"; ok=1; break
+      fi
+      echo "  gagal: $u (lanjut ke mirror berikutnya)" >&2
+    done
+    [ "$ok" = 1 ] || sleep 5
+  done
+  rm -f "$out.part"
+  [ "$ok" = 1 ] || die "gagal mengunduh $(basename "$out") dari semua mirror: $(url_candidates "$url" | tr '\n' ' ')"
+}
+
+dl_valid() { # arsip utuh?
+  [ -s "$1" ] || return 1
+  case "$1" in
+    *.tar.gz|*.tar.gz.part|*.tgz) gzip -t "$1" 2>/dev/null ;;
+    *.tar.xz|*.tar.xz.part) xz -t "$1" 2>/dev/null ;;
+    *.tar.zst|*.tar.zst.part) zstd -tq "$1" 2>/dev/null ;;
+    *) return 0 ;;
+  esac
+}
+
 fetch() { # url -> cetak direktori source
   local url=$1 f="$WORK/dl/$(basename "$1")" d
-  [ -f "$f" ] || curl -fsSL --retry 3 -o "$f" "$url"
+  dl_file "$url" "$f"
   d="$(basename "$f")"; d="${d%.tar.*}"
-  [ -d "$WORK/deps-src/$d" ] || tar -xf "$f" -C "$WORK/deps-src"
+  if [ ! -d "$WORK/deps-src/$d" ]; then
+    rm -rf "$WORK/deps-src/$d.tmp"; mkdir -p "$WORK/deps-src/$d.tmp"
+    tar -xf "$f" -C "$WORK/deps-src/$d.tmp" || { rm -f "$f"; die "ekstrak $(basename "$f") gagal (arsip rusak, dihapus)"; }
+    # tarball hampir selalu punya satu direktori teratas bernama $d
+    if [ -d "$WORK/deps-src/$d.tmp/$d" ]; then mv "$WORK/deps-src/$d.tmp/$d" "$WORK/deps-src/$d"; rm -rf "$WORK/deps-src/$d.tmp"
+    else mv "$WORK/deps-src/$d.tmp" "$WORK/deps-src/$d"; fi
+  fi
   echo "$WORK/deps-src/$d"
 }
 
@@ -142,7 +202,7 @@ if [ "${ENABLE_UDEV:-1}" = "1" ] && { [ ! -f "$STAMP/libudev-zero" ] || [ ! -f "
   UV="${UDEV_ZERO_VERSION:-1.0.3}"
   log "deps: libudev-zero $UV (statis)"
   UTAR="$WORK/dl/libudev-zero-$UV.tar.gz"
-  [ -f "$UTAR" ] || curl -fsSL --retry 3 -o "$UTAR" "https://codeload.github.com/illiliti/libudev-zero/tar.gz/refs/tags/$UV"
+  dl_file "https://codeload.github.com/illiliti/libudev-zero/tar.gz/refs/tags/$UV" "$UTAR"
   rm -rf "$WORK/deps-src/libudev-zero-$UV"; mkdir -p "$WORK/deps-src/libudev-zero-$UV"
   tar -xzf "$UTAR" -C "$WORK/deps-src/libudev-zero-$UV" --strip-components=1
   make -C "$WORK/deps-src/libudev-zero-$UV" clean >/dev/null 2>&1 || true
@@ -160,7 +220,7 @@ if [ "${ENABLE_SDL_BUS:-1}" = "1" ] && { [ ! -f "$STAMP/sdl2-headers" ] || [ ! -
   SR="${SDL_HEADERS_REF:-release-2.30.9}"
   log "deps: header SDL2 ($SR)"
   STAR="$WORK/dl/SDL-$SR.tar.gz"
-  [ -f "$STAR" ] || curl -fsSL --retry 3 -o "$STAR" "https://codeload.github.com/libsdl-org/SDL/tar.gz/refs/tags/$SR"
+  dl_file "https://codeload.github.com/libsdl-org/SDL/tar.gz/refs/tags/$SR" "$STAR"
   rm -rf "$DEPS/include/SDL2"; mkdir -p "$DEPS/include/SDL2"
   tar -xzf "$STAR" -C "$DEPS/include/SDL2" --strip-components=2 --wildcards '*/include/*'
   [ -f "$DEPS/include/SDL2/SDL.h" ] && [ -f "$DEPS/include/SDL2/SDL_revision.h" ] || die "header SDL2 tidak lengkap di $DEPS/include/SDL2"

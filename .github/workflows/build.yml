@@ -98,6 +98,7 @@ jobs:
             .ccache
           key: toolchains-${{ inputs.build_mode }}-${{ inputs.android_sdk }}-${{ hashFiles('config/build.env') }}
       - uses: actions/cache@v4
+        id: deps_cache
         with:
           path: |
             work/deps-prefix
@@ -107,8 +108,28 @@ jobs:
         with:
           path: work/mesa-egl/out
           key: mesa-egl-${{ inputs.android_sdk }}-${{ hashFiles('scripts/build-mesa-egl.sh') }}
+      - name: Pulihkan cache parsial (build sebelumnya yang gagal di tengah deps)
+        if: ${{ steps.deps_cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            work/dl
+            work/deps-prefix
+            work/deps-prefix-biasa
+          key: partial-${{ inputs.build_mode }}-${{ inputs.android_sdk }}-${{ inputs.enable_x11 }}-${{ hashFiles('scripts/build-deps.sh') }}-${{ github.run_id }}
+          restore-keys: |
+            partial-${{ inputs.build_mode }}-${{ inputs.android_sdk }}-${{ inputs.enable_x11 }}-${{ hashFiles('scripts/build-deps.sh') }}-
       - name: Build
         run: ./build.sh
+      - name: Simpan cache parsial (build gagal)
+        if: ${{ failure() && steps.deps_cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            work/dl
+            work/deps-prefix
+            work/deps-prefix-biasa
+          key: partial-${{ inputs.build_mode }}-${{ inputs.android_sdk }}-${{ inputs.enable_x11 }}-${{ hashFiles('scripts/build-deps.sh') }}-${{ github.run_id }}
       - uses: actions/upload-artifact@v4
         with:
           name: proton-${{ inputs.source_flavor == 'ge' && inputs.ge_ref || inputs.proton_version }}-${{ inputs.build_mode == 'biasa' && 'x86_64' || 'arm64ec' }}
