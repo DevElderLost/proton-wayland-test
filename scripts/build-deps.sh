@@ -54,9 +54,9 @@ dl_file() {
   while [ "$tries" -lt 2 ] && [ "$ok" = 0 ]; do
     tries=$((tries+1))
     for u in $(url_candidates "$url"); do
-      log "unduh: $u"
+      log "unduh: $u" >&2
       rm -f "$out.part"
-      if curl -fSL --connect-timeout 20 --max-time 900 --retry 2 --retry-delay 3 --retry-all-errors \
+      if curl -fsSL --connect-timeout 20 --max-time 900 --retry 2 --retry-delay 3 --retry-all-errors \
            -o "$out.part" "$u" && dl_valid "$out.part"; then
         mv -f "$out.part" "$out"; ok=1; break
       fi
@@ -80,7 +80,7 @@ dl_valid() { # arsip utuh?
 
 fetch() { # url -> cetak direktori source
   local url=$1 f="$WORK/dl/$(basename "$1")" d
-  dl_file "$url" "$f"
+  dl_file "$url" "$f" >&2   # stdout fetch HANYA untuk path source (dipakai $(fetch ...))
   d="$(basename "$f")"; d="${d%.tar.*}"
   if [ ! -d "$WORK/deps-src/$d" ]; then
     rm -rf "$WORK/deps-src/$d.tmp"; mkdir -p "$WORK/deps-src/$d.tmp"
