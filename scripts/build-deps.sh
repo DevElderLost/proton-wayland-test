@@ -307,16 +307,23 @@ if [ "${ENABLE_MEDIA:-1}" = "1" ]; then
     [ -f /usr/include/glib-2.0/glib.h ] || die "glib.h host tidak ada (apt: libglib2.0-dev)"
     [ -f /usr/include/gstreamer-1.0/gst/gst.h ] || die "gst/gst.h host tidak ada (apt: libgstreamer1.0-dev)"
     [ -f /usr/include/gstreamer-1.0/gst/gl/gl.h ] || die "gst/gl/gl.h host tidak ada (apt: libgstreamer-plugins-base1.0-dev)"
-    _gc="$(find /usr/lib -path '*/glib-2.0/include/glibconfig.h' 2>/dev/null | head -n1)"
-    _gi="$(find /usr/lib -type d -path '*/gstreamer-1.0/include' 2>/dev/null | head -n1)"
+    # Lokasi header konfigurasi per-distro berbeda (multiarch: /usr/lib/<triplet>/..., atau langsung di /usr/include/...,
+    # mis. Ubuntu 24.04 + GStreamer 1.24). Cari BERKAS-nya di kedua akar, jangan berasumsi direktorinya.
+    _roots="${HDR_ROOTS:-/usr/lib /usr/include}"
+    _findf() { find $_roots -path "$1" -type f 2>/dev/null | head -n1 || true; }   # shellcheck disable=SC2086
+    _gc="$(_findf '*/glibconfig.h')"
+    _gcfg="$(_findf '*/gst/gstconfig.h')"
+    _glcfg="$(_findf '*/gst/gl/gstglconfig.h')"
     [ -n "$_gc" ] || die "glibconfig.h host tidak ditemukan (apt: libglib2.0-dev)"
-    [ -n "$_gi" ] && [ -f "$_gi/gst/gstconfig.h" ] || die "gst/gstconfig.h host tidak ditemukan (apt: libgstreamer1.0-dev)"
+    [ -n "$_gcfg" ] || die "gst/gstconfig.h host tidak ditemukan di $_roots (apt: libgstreamer1.0-dev)"
+    [ -n "$_glcfg" ] || log "PERINGATAN: gst/gl/gstglconfig.h tidak ditemukan (apt: libgstreamer-plugins-base1.0-dev)" >&2
+    log "header host: $_gc | $_gcfg | ${_glcfg:--}"
     rm -rf "$DEPS/include/glib-2.0" "$DEPS/include/gstreamer-1.0" "$DEPS/lib/glib-2.0" "$DEPS/lib/gstreamer-1.0"
     cp -rL /usr/include/glib-2.0 /usr/include/gstreamer-1.0 "$DEPS/include/"
-    mkdir -p "$DEPS/lib/glib-2.0/include"
+    mkdir -p "$DEPS/lib/glib-2.0/include" "$DEPS/lib/gstreamer-1.0/include/gst/gl"
     cp -L "$_gc" "$DEPS/lib/glib-2.0/include/"
-    cp -rL "$_gi" "$DEPS/lib/gstreamer-1.0-include.tmp"
-    mkdir -p "$DEPS/lib/gstreamer-1.0"; mv "$DEPS/lib/gstreamer-1.0-include.tmp" "$DEPS/lib/gstreamer-1.0/include"
+    cp -L "$_gcfg" "$DEPS/lib/gstreamer-1.0/include/gst/"
+    [ -n "$_glcfg" ] && cp -L "$_glcfg" "$DEPS/lib/gstreamer-1.0/include/gst/gl/"
     if [ -d /usr/include/GL ]; then rm -rf "$DEPS/include/GL"; cp -rL /usr/include/GL "$DEPS/include/"; fi
     # gstglconfig.h milik host mengaktifkan GLX/X11/Wayland/DMABUF dan OpenGL desktop; target Android hanya punya GLES + EGL
     # (header GLES2/GLES3/EGL sudah ada di NDK). Yang dipakai winegstreamer hanya GstGLDisplay.
